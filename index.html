@@ -597,7 +597,7 @@
            ============================================================================ */
         const KEYS = {
             PRODUCT_CACHE: 'purecart_barcode_cache_v2',
-            STORE_CACHE: 'purecart_store_cache_v1',
+            STORE_CACHE: 'purecart_store_cache_v2',
             CART: 'purecart_cart_v2',
             HISTORY: 'purecart_history_v2',
             SAFE: 'purecart_safe_v2',
@@ -1778,21 +1778,41 @@
 
             const mapping = state.activeStore.mapping;
             const buildUrl = (mode) => {
+                // Free-text queries and broader search fallback must use /cgi/search.pl —
+                // /api/v2/search silently ignores `search_terms` and returns all products for the tags.
+                if (state.storeQuery || mode === 'search') {
+                    const params = new URLSearchParams({
+                        search_terms: state.storeQuery || state.activeStore.name,
+                        search_simple: '1',
+                        action: 'process',
+                        json: '1',
+                        page_size: '24',
+                        page: String(state.storePage),
+                        fields: OFF_FIELDS
+                    });
+                    let idx = 0;
+                    const addTag = (type, value) => {
+                        params.set(`tagtype_${idx}`, type);
+                        params.set(`tag_contains_${idx}`, 'contains');
+                        params.set(`tag_${idx}`, value);
+                        idx++;
+                    };
+                    if (mode === 'store') addTag('stores', mapping.storeTags[0]);
+                    else if (mode === 'brand') addTag('brands', mapping.brandTags[0]);
+                    if (organicOnly) addTag('labels', 'en:organic');
+                    if (catObj.tag) addTag('categories', catObj.tag);
+                    return `https://world.openfoodfacts.org/cgi/search.pl?${params.toString()}`;
+                }
+
+                // No query -> fast v2 tag-only browse
                 const params = new URLSearchParams({
                     fields: OFF_FIELDS,
                     page_size: '24',
                     page: String(state.storePage),
                     sort_by: 'unique_scans_n'
                 });
-                if (mode === 'store') {
-                    params.set('stores_tags', mapping.storeTags[0]);
-                    if (state.storeQuery) params.set('search_terms', state.storeQuery);
-                } else if (mode === 'brand') {
-                    params.set('brands_tags', mapping.brandTags[0]);
-                    if (state.storeQuery) params.set('search_terms', state.storeQuery);
-                } else {
-                    params.set('search_terms', [state.activeStore.name, state.storeQuery].filter(Boolean).join(' '));
-                }
+                if (mode === 'store') params.set('stores_tags', mapping.storeTags[0]);
+                else if (mode === 'brand') params.set('brands_tags', mapping.brandTags[0]);
                 if (organicOnly) params.set('labels_tags', 'en:organic');
                 if (catObj.tag) params.set('categories_tags', catObj.tag);
                 return `https://world.openfoodfacts.org/api/v2/search?${params.toString()}`;
