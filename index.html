@@ -936,6 +936,7 @@
                 flags,
                 matchedTerms: [...matchedTerms],
                 ingredientsRaw,
+                categoriesTags: Array.isArray(raw.categories_tags) ? raw.categories_tags.map(t => String(t).toLowerCase()) : [],
                 nutrition,
                 raw
             };
@@ -1118,7 +1119,7 @@
             'code', 'product_name', 'product_name_en', 'brands', 'image_front_small_url',
             'labels_tags', 'labels', 'nova_group', 'additives_n', 'additives_tags',
             'ingredients_text', 'ingredients_text_en', 'allergens_tags',
-            'nutriments', 'serving_size', 'stores_tags'
+            'nutriments', 'serving_size', 'stores_tags', 'categories_tags'
         ].join(',');
 
         const barcodeMissCache = new Set();
@@ -1757,7 +1758,7 @@
             state.storeQuery = document.getElementById('store-item-search').value.trim();
             const organicOnly = state.storeFilter === 'organic';
             const catObj = STORE_CATEGORIES.find(c => c.id === state.storeCategory) || STORE_CATEGORIES[0];
-            const cacheKey = `${state.activeStore.name.toLowerCase()}|${state.storeQuery.toLowerCase()}|${organicOnly}|${catObj.id}|p${state.storePage}`;
+            const cacheKey = `${state.activeStore.name.toLowerCase().replace(/\s+/g, '-')}|${state.storeQuery.toLowerCase()}|${organicOnly}|${catObj.id}|p${state.storePage}`;
 
             const listEl = document.getElementById('store-items-list');
             const noticeEl = document.getElementById('store-browser-notice');
@@ -1783,13 +1784,12 @@
                 });
                 if (mode === 'store') {
                     params.set('stores_tags', mapping.storeTags[0]);
+                    if (state.storeQuery) params.set('search_terms', state.storeQuery);
                 } else if (mode === 'brand') {
                     params.set('brands_tags', mapping.brandTags[0]);
+                    if (state.storeQuery) params.set('search_terms', state.storeQuery);
                 } else {
                     params.set('search_terms', [state.activeStore.name, state.storeQuery].filter(Boolean).join(' '));
-                }
-                if (mode !== 'search' && state.storeQuery) {
-                    params.set('search_terms', state.storeQuery);
                 }
                 if (organicOnly) params.set('labels_tags', 'en:organic');
                 if (catObj.tag) params.set('categories_tags', catObj.tag);
@@ -1814,14 +1814,17 @@
             let products = await tryFetch('store');
             let notice = '';
 
-            if (products !== null && products.length < 3) {
+            // Try brand if store mode returned few results (< 3) or failed (null)
+            if (products === null || products.length < 3) {
                 const brandProds = await tryFetch('brand');
-                if (brandProds && brandProds.length > products.length) {
+                if (brandProds && brandProds.length > (products ? products.length : 0)) {
                     products = brandProds;
                     notice = `Showing ${state.activeStore.name} store-brand matches from Open Food Facts.`;
                 }
             }
-            if (products !== null && products.length === 0) {
+
+            // Try broader search if still empty or failed (null)
+            if (products === null || products.length === 0) {
                 const searchProds = await tryFetch('search');
                 if (searchProds && searchProds.length > 0) {
                     products = searchProds;
@@ -1829,8 +1832,8 @@
                 }
             }
 
+            // Offline fallback only if all API attempts failed
             if (products === null) {
-                // Offline fallback sample catalog
                 const samples = OFFLINE_STORE_SAMPLES.map(p => Object.assign({}, p, { brands: state.activeStore.name }));
                 applyFetchedStoreProducts(samples, 'Open Food Facts is temporarily unreachable — showing built-in offline sample catalog.', true);
                 return;
@@ -1848,10 +1851,11 @@
 
         function applyFetchedStoreProducts(products, notice, isOfflineSample) {
             state.storeIsOfflineSample = isOfflineSample;
-            const existingCodes = new Set(state.storeItemsRaw.map(p => p.code));
+            const existingCodes = new Set(state.storeItemsRaw.map(p => p.code || p.product_name));
             products.forEach(p => {
-                if (p && p.product_name && !existingCodes.has(p.code)) {
-                    existingCodes.add(p.code);
+                const key = p && (p.code || p.product_name);
+                if (p && p.product_name && !existingCodes.has(key)) {
+                    existingCodes.add(key);
                     state.storeItemsRaw.push(p);
                 }
             });
@@ -1866,6 +1870,7 @@
                 noticeEl.classList.add('hidden');
             }
 
+            // Show Load More only if we actually have room for more items
             document.getElementById('store-load-more-wrap').classList.toggle('hidden', isOfflineSample || products.length < 20);
             renderStoreItemsList();
         }
@@ -1886,11 +1891,20 @@
             document.getElementById('store-sum-organic').textContent = `${organicCount} (${orgPct}%)`;
             document.getElementById('store-sum-score').textContent = total ? avgScore : '--';
 
+            const activeCat = STORE_CATEGORIES.find(c => c.id === state.storeCategory);
+
             const filtered = all.filter(p => {
-                if (state.storeFilter === 'organic') return p.organicStatus === 'certified' || p.organicStatus === 'partial';
-                if (state.storeFilter === 'whole') return p.novaTier === 'whole';
-                if (state.storeFilter === 'clean') return p.score >= 75;
-                if (state.storeFilter === 'ultra') return p.novaTier === 'ultra';
+                // Apply store filter
+                if (state.storeFilter === 'organic' && !(p.organicStatus === 'certified' || p.organicStatus === 'partial')) return false;
+                if (state.storeFilter === 'whole' && p.novaTier !== 'whole') return false;
+                if (state.storeFilter === 'clean' && p.score < 75) return false;
+                if (state.storeFilter === 'ultra' && p.novaTier !== 'ultra') return false;
+
+                // Apply category filter when category tags are available on the product
+                if (activeCat && activeCat.tag && p.categoriesTags && p.categoriesTags.length > 0) {
+                    if (!p.categoriesTags.includes(activeCat.tag)) return false;
+                }
+
                 return true;
             });
 
