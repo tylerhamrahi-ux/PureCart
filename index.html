@@ -597,7 +597,7 @@
            ============================================================================ */
         const KEYS = {
             PRODUCT_CACHE: 'purecart_barcode_cache_v2',
-            STORE_CACHE: 'purecart_store_cache_v2',
+            STORE_CACHE: 'purecart_store_cache_v3',
             CART: 'purecart_cart_v2',
             HISTORY: 'purecart_history_v2',
             SAFE: 'purecart_safe_v2',
@@ -1399,6 +1399,7 @@
            STORES TAB — NEARBY FINDER (GPS + NOMINATIM + OVERPASS) & ITEM BROWSER
            ============================================================================ */
         let offBackoffUntil = 0; // timestamp — skip OFF calls while rate-limited
+        const COUNTRY_TAG = 'united-states';
 
         const POPULAR_STORES = [
             'Whole Foods', "Trader Joe's", 'Target', 'Walmart', 'Costco', 'Aldi',
@@ -1801,6 +1802,7 @@
                     else if (mode === 'brand') addTag('brands', mapping.brandTags[0]);
                     if (organicOnly) addTag('labels', 'en:organic');
                     if (catObj.tag) addTag('categories', catObj.tag);
+                    addTag('countries', 'en:' + COUNTRY_TAG);
                     return `https://world.openfoodfacts.org/cgi/search.pl?${params.toString()}`;
                 }
 
@@ -1809,7 +1811,8 @@
                     fields: OFF_FIELDS,
                     page_size: '24',
                     page: String(state.storePage),
-                    sort_by: 'unique_scans_n'
+                    sort_by: 'unique_scans_n',
+                    countries_tags_en: COUNTRY_TAG
                 });
                 if (mode === 'store') params.set('stores_tags', mapping.storeTags[0]);
                 else if (mode === 'brand') params.set('brands_tags', mapping.brandTags[0]);
