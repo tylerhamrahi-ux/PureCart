@@ -1398,6 +1398,8 @@
         /* ============================================================================
            STORES TAB — NEARBY FINDER (GPS + NOMINATIM + OVERPASS) & ITEM BROWSER
            ============================================================================ */
+        let offBackoffUntil = 0; // timestamp — skip OFF calls while rate-limited
+
         const POPULAR_STORES = [
             'Whole Foods', "Trader Joe's", 'Target', 'Walmart', 'Costco', 'Aldi',
             'Sprouts', 'Stop & Shop', 'ShopRite', 'Wegmans', 'Kroger', 'Publix'
@@ -1684,10 +1686,10 @@
         function resolveStoreMapping(storeName) {
             const lower = storeName.toLowerCase();
             for (const key of Object.keys(STORE_CHAIN_MAP)) {
-                if (lower.includes(key)) return STORE_CHAIN_MAP[key];
+                if (lower.includes(key)) return Object.assign({ known: true }, STORE_CHAIN_MAP[key]);
             }
             const slug = lower.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-            return { storeTags: [slug], brandTags: [slug] };
+            return { storeTags: [slug], brandTags: [slug], known: false };
         }
 
         function openStoreBrowser(storeName, subtitle = '') {
@@ -1796,12 +1798,20 @@
                 return `https://world.openfoodfacts.org/api/v2/search?${params.toString()}`;
             };
 
+            const knownChain = !!(mapping && mapping.known);
+
             const tryFetch = async (mode) => {
+                if (Date.now() < offBackoffUntil) return null; // backoff active
                 const controller = new AbortController();
-                const timer = setTimeout(() => controller.abort(), 9000);
+                const timer = setTimeout(() => controller.abort(), 15000); // more headroom for OFF search
                 try {
                     const res = await fetch(buildUrl(mode), { signal: controller.signal });
                     clearTimeout(timer);
+                    if (res.status === 429) {
+                        // Open Food Facts rate-limited us — pause all OFF calls for 60s
+                        offBackoffUntil = Date.now() + 60000;
+                        return null;
+                    }
                     if (!res.ok) return null;
                     const data = await res.json();
                     return Array.isArray(data.products) ? data.products : [];
@@ -1811,19 +1821,23 @@
                 }
             };
 
-            let products = await tryFetch('store');
+            let products = null;
             let notice = '';
 
-            // Try brand if store mode returned few results (< 3) or failed (null)
-            if (products === null || products.length < 3) {
-                const brandProds = await tryFetch('brand');
-                if (brandProds && brandProds.length > (products ? products.length : 0)) {
-                    products = brandProds;
-                    notice = `Showing ${state.activeStore.name} store-brand matches from Open Food Facts.`;
+            // Only try store/brand tags for recognized chains — skip guaranteed-miss
+            // requests for unknown/local stores and go straight to search mode
+            if (knownChain) {
+                products = await tryFetch('store');
+                if (products !== null && products.length < 3) {
+                    const brandProds = await tryFetch('brand');
+                    if (brandProds && brandProds.length > products.length) {
+                        products = brandProds;
+                        notice = `Showing ${state.activeStore.name} store-brand matches from Open Food Facts.`;
+                    }
                 }
             }
 
-            // Try broader search if still empty or failed (null)
+            // Try broader search if unknown store, empty results, or earlier call failed
             if (products === null || products.length === 0) {
                 const searchProds = await tryFetch('search');
                 if (searchProds && searchProds.length > 0) {
@@ -1835,7 +1849,13 @@
             // Offline fallback only if all API attempts failed
             if (products === null) {
                 const samples = OFFLINE_STORE_SAMPLES.map(p => Object.assign({}, p, { brands: state.activeStore.name }));
-                applyFetchedStoreProducts(samples, 'Open Food Facts is temporarily unreachable — showing built-in offline sample catalog.', true);
+                applyFetchedStoreProducts(
+                    samples,
+                    Date.now() < offBackoffUntil
+                        ? 'Open Food Facts rate limit reached — retrying in about a minute. Showing sample items meanwhile.'
+                        : 'Open Food Facts is temporarily unreachable — showing built-in offline sample catalog.',
+                    true
+                );
                 return;
             }
 
