@@ -1,0 +1,2480 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>PureCart — Organic &amp; Processing Scanner</title>
+
+    <!-- iOS PWA Meta Tags -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="PureCart">
+    <meta name="theme-color" content="#0b1120">
+
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+                    colors: {
+                        base: '#0b1120',
+                        card: '#131c31',
+                        cardHover: '#1a2642'
+                    }
+                }
+            }
+        };
+    </script>
+
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <!-- ZBar WebAssembly for reliable iOS Safari 1D grocery barcode scanning -->
+    <script src="https://cdn.jsdelivr.net/npm/@undecaf/zbar-wasm@0.9.15/dist/index.js"></script>
+
+    <style>
+        html, body {
+            background-color: #0b1120;
+            color: #f1f5f9;
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            -webkit-tap-highlight-color: transparent;
+            overscroll-behavior-y: none;
+        }
+        .safe-top {
+            padding-top: max(0.85rem, env(safe-area-inset-top));
+        }
+        .safe-bottom {
+            padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
+        }
+        .main-scroll-pad {
+            padding-bottom: calc(5.75rem + env(safe-area-inset-bottom));
+        }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        @keyframes scanLaser {
+            0%, 100% { top: 18%; opacity: 0.45; }
+            50% { top: 82%; opacity: 0.95; }
+        }
+        .scanner-laser {
+            position: absolute;
+            left: 8%;
+            right: 8%;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, #10b981, transparent);
+            box-shadow: 0 0 12px #10b981;
+            animation: scanLaser 2.2s ease-in-out infinite;
+            pointer-events: none;
+        }
+        .toggle-track { transition: background-color 0.2s ease; }
+        .toggle-thumb { transition: transform 0.2s ease; }
+    </style>
+</head>
+<body class="bg-base text-slate-100 min-h-screen flex flex-col antialiased selection:bg-emerald-500/30">
+
+    <!-- Top Header -->
+    <header class="sticky top-0 z-30 bg-base/90 backdrop-blur-md border-b border-slate-800/80 safe-top">
+        <div class="max-w-lg mx-auto px-4 pb-3 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+                    <i data-lucide="leaf" class="w-5 h-5 text-slate-950 stroke-[2.4]"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg font-extrabold tracking-tight leading-none text-white">PureCart</h1>
+                    <p class="text-[11px] font-medium text-emerald-400/90 mt-0.5">Organic &amp; Processing Scanner</p>
+                </div>
+            </div>
+            <button onclick="switchTab('cart')" class="px-3 py-1.5 rounded-xl bg-card border border-slate-800 flex items-center gap-1.5 text-xs font-semibold text-slate-200 active:scale-95 transition">
+                <i data-lucide="shopping-cart" class="w-4 h-4 text-emerald-400"></i>
+                <span id="header-cart-count">0</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="flex-1 max-w-lg w-full mx-auto px-4 pt-4 main-scroll-pad">
+
+        <!-- ===================== TAB 1: SCAN ===================== -->
+        <section id="tab-scan" class="space-y-4">
+
+            <!-- SCANNED PRODUCT RESULT CARD (TOP OF SCAN TAB, ABOVE CAMERA/DEMO) -->
+            <div id="result-card-anchor"></div>
+            <div id="product-result-card" class="hidden bg-card rounded-2xl border border-slate-800 shadow-2xl overflow-hidden transition-all">
+                <!-- Populated dynamically -->
+            </div>
+
+            <!-- Scanner Controls & Live Camera Card -->
+            <div class="bg-card rounded-2xl border border-slate-800/90 overflow-hidden shadow-xl">
+                <!-- Live Camera Viewport -->
+                <div id="camera-container" class="hidden relative bg-black aspect-[4/3] w-full overflow-hidden">
+                    <video id="scanner-video" class="w-full h-full object-cover" autoplay playsinline muted></video>
+                    <canvas id="scanner-overlay" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+                    <div class="scanner-laser"></div>
+
+                    <div class="absolute top-3 left-3 right-3 flex items-center justify-between">
+                        <span class="px-2.5 py-1 rounded-full bg-slate-950/75 backdrop-blur text-[11px] font-semibold text-emerald-300 border border-emerald-500/30 flex items-center gap-1.5">
+                            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                            Scanning barcode...
+                        </span>
+                        <div class="flex items-center gap-2">
+                            <button id="torch-btn" onclick="toggleTorch()" class="hidden p-2 rounded-xl bg-slate-950/75 backdrop-blur text-amber-300 border border-slate-700 active:scale-95 transition" title="Toggle Flashlight">
+                                <i data-lucide="zap" class="w-4 h-4"></i>
+                            </button>
+                            <button onclick="stopLiveScanner()" class="px-3 py-1.5 rounded-xl bg-rose-500/90 text-white text-xs font-bold shadow active:scale-95 transition">
+                                Stop
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Scanner Action Controls -->
+                <div class="p-4 space-y-3">
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <button onclick="startLiveScanner()" class="py-3 px-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 active:scale-[0.98] transition">
+                            <i data-lucide="scan-barcode" class="w-4 h-4 stroke-[2.3]"></i>
+                            Live Scan
+                        </button>
+
+                        <label for="photo-scan-input" class="cursor-pointer py-3 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-800 border border-slate-700 text-slate-100 font-semibold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition">
+                            <i data-lucide="camera" class="w-4 h-4 text-emerald-400"></i>
+                            Scan Photo
+                        </label>
+                        <input id="photo-scan-input" type="file" accept="image/*" capture="environment" class="hidden" onchange="handlePhotoUpload(event)">
+                    </div>
+
+                    <!-- Manual Barcode Lookup -->
+                    <div class="flex gap-2">
+                        <input id="manual-barcode-input" type="text" inputmode="numeric" placeholder="Enter barcode (e.g., 0033383650012)"
+                            onkeydown="if(event.key==='Enter'){ event.preventDefault(); lookupBarcode(this.value); }"
+                            class="flex-1 bg-slate-900/90 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 transition">
+                        <button onclick="lookupBarcode(document.getElementById('manual-barcode-input').value)"
+                            class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-400 font-bold text-sm active:scale-95 transition">
+                            Lookup
+                        </button>
+                    </div>
+
+                    <!-- Scanner Status Bar -->
+                    <div id="scanner-status-bar" class="hidden rounded-xl px-3 py-2 text-xs font-medium flex items-center justify-between bg-slate-900/80 border border-slate-800">
+                        <span id="scanner-status-text" class="text-slate-300 truncate pr-2">Ready</span>
+                        <span id="scanner-status-badge" class="text-[11px] font-bold text-emerald-400 whitespace-nowrap"></span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Quick Demo Barcodes Section -->
+            <div class="bg-card/70 rounded-2xl border border-slate-800/80 p-4 space-y-3">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Offline Demo Barcodes</h2>
+                    <span class="text-[11px] text-slate-500">Tap to test instantly</span>
+                </div>
+                <div class="grid grid-cols-1 gap-2" id="demo-barcodes-list"></div>
+            </div>
+        </section>
+
+        <!-- ===================== TAB 2: STORES ===================== -->
+        <section id="tab-stores" class="hidden space-y-4">
+
+            <!-- VIEW A: STORE PICKER -->
+            <div id="store-picker-view" class="space-y-4">
+
+                <!-- Nearby Store Finder Card -->
+                <div class="bg-card rounded-2xl border border-slate-800 p-4 space-y-3.5 shadow-xl">
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <h2 class="text-base font-bold text-white flex items-center gap-2">
+                                <i data-lucide="map-pin" class="w-4 h-4 text-emerald-400"></i>
+                                Find Nearby Stores
+                            </h2>
+                            <p class="text-xs text-slate-400 mt-0.5">Discover supermarkets &amp; organic markets near you</p>
+                        </div>
+                    </div>
+
+                    <button id="gps-btn" onclick="findStoresUsingGPS()" class="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 active:scale-[0.98] transition">
+                        <i data-lucide="locate-fixed" class="w-4 h-4 stroke-[2.4]"></i>
+                        Use My Location (GPS)
+                    </button>
+
+                    <!-- City, State, or ZIP Input -->
+                    <div class="flex gap-2">
+                        <input id="location-query-input" type="text" placeholder="City, State, or ZIP (e.g., 11741)"
+                            onkeydown="if(event.key==='Enter'){ event.preventDefault(); searchStoresByLocationText(); }"
+                            class="flex-1 bg-slate-900/90 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500">
+                        <button onclick="searchStoresByLocationText()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-400 font-bold text-sm active:scale-95 transition">
+                            Search
+                        </button>
+                    </div>
+
+                    <!-- Radius Selector Pills -->
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-[11px] font-semibold text-slate-400">Radius:</span>
+                        <div class="flex gap-1.5" id="radius-pills">
+                            <!-- Rendered dynamically -->
+                        </div>
+                    </div>
+
+                    <!-- Nearby Search Status -->
+                    <div id="nearby-status" class="hidden rounded-xl px-3 py-2 text-xs font-medium bg-slate-900/80 border border-slate-800 text-slate-300"></div>
+
+                    <!-- Nearby Stores Results -->
+                    <div id="nearby-stores-list" class="space-y-2"></div>
+                </div>
+
+                <!-- Enter a Store Directly Card -->
+                <div class="bg-card rounded-2xl border border-slate-800 p-4 space-y-3.5 shadow-xl">
+                    <div>
+                        <h2 class="text-base font-bold text-white flex items-center gap-2">
+                            <i data-lucide="store" class="w-4 h-4 text-teal-400"></i>
+                            Enter a Store Directly
+                        </h2>
+                        <p class="text-xs text-slate-400 mt-0.5">Jump straight into any chain or local grocer</p>
+                    </div>
+
+                    <div class="flex gap-2">
+                        <input id="direct-store-input" type="text" placeholder="Whole Foods, Trader Joe's, Target, Stop &amp; Shop..."
+                            onkeydown="if(event.key==='Enter'){ event.preventDefault(); openDirectStore(); }"
+                            class="flex-1 bg-slate-900/90 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500">
+                        <button onclick="openDirectStore()" class="px-4 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-extrabold text-sm active:scale-95 transition whitespace-nowrap">
+                            Open Store
+                        </button>
+                    </div>
+
+                    <!-- Popular Stores Horizontal Chips -->
+                    <div class="space-y-1.5">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Popular US Stores</div>
+                        <div id="popular-store-chips" class="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                            <!-- Rendered dynamically -->
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- VIEW B: STORE ITEM BROWSER -->
+            <div id="store-browser-view" class="hidden space-y-3.5">
+
+                <!-- Sticky Store Header & Organic Summary -->
+                <div class="bg-card rounded-2xl border border-slate-800 p-4 space-y-3 shadow-xl">
+                    <div class="flex items-start gap-2.5">
+                        <button onclick="closeStoreBrowser()" class="p-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 active:scale-95 transition flex-shrink-0" title="Back to Stores">
+                            <i data-lucide="arrow-left" class="w-4 h-4"></i>
+                        </button>
+                        <div class="min-w-0 flex-1">
+                            <h2 id="browser-store-name" class="text-lg font-extrabold text-white truncate">Store Name</h2>
+                            <p id="browser-store-subtitle" class="text-xs text-slate-400 truncate"></p>
+                        </div>
+                    </div>
+
+                    <!-- Store Organic Summary Bar -->
+                    <div class="grid grid-cols-3 gap-2">
+                        <div class="bg-slate-900/80 rounded-xl p-2.5 border border-slate-800 text-center">
+                            <div id="store-sum-total" class="text-base font-extrabold text-white">0</div>
+                            <div class="text-[10px] font-medium text-slate-400">Items Loaded</div>
+                        </div>
+                        <div class="bg-slate-900/80 rounded-xl p-2.5 border border-emerald-500/20 text-center">
+                            <div id="store-sum-organic" class="text-base font-extrabold text-emerald-400">0 (0%)</div>
+                            <div class="text-[10px] font-medium text-emerald-300/80">Organic</div>
+                        </div>
+                        <div class="bg-slate-900/80 rounded-xl p-2.5 border border-slate-800 text-center">
+                            <div id="store-sum-score" class="text-base font-extrabold text-teal-300">--</div>
+                            <div class="text-[10px] font-medium text-slate-400">Avg Score</div>
+                        </div>
+                    </div>
+
+                    <!-- Search Inside Store -->
+                    <div class="flex gap-2">
+                        <input id="store-item-search" type="text" placeholder="Search inside store (e.g., yogurt, chips, milk)..."
+                            onkeydown="if(event.key==='Enter'){ event.preventDefault(); searchStoreItems(true); }"
+                            class="flex-1 bg-slate-900/90 border border-slate-700/80 rounded-xl px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500">
+                        <button onclick="searchStoreItems(true)" class="px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-emerald-400 font-bold text-xs active:scale-95 transition">
+                            Search
+                        </button>
+                    </div>
+
+                    <!-- Filter Pills -->
+                    <div id="store-filter-pills" class="flex gap-2 overflow-x-auto no-scrollbar pb-0.5"></div>
+
+                    <!-- Category Chips -->
+                    <div id="store-category-chips" class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
+
+                    <!-- Source / Fallback Notice Banner -->
+                    <div id="store-browser-notice" class="hidden rounded-xl px-3 py-2 text-[11px] font-medium bg-amber-500/10 border border-amber-500/30 text-amber-200"></div>
+                </div>
+
+                <!-- Store Items List -->
+                <div id="store-items-list" class="space-y-2.5"></div>
+
+                <!-- Load More Button -->
+                <div id="store-load-more-wrap" class="hidden pt-1">
+                    <button id="store-load-more-btn" onclick="loadMoreStoreItems()" class="w-full py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold active:scale-[0.99] transition">
+                        Load More Items
+                    </button>
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- ===================== TAB 3: CART ===================== -->
+        <section id="tab-cart" class="hidden space-y-4">
+
+            <!-- Live Cart Purity Meter -->
+            <div class="bg-card rounded-2xl border border-slate-800 p-4 shadow-xl space-y-4">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <h2 class="text-base font-bold text-white">Cart Purity Meter</h2>
+                        <p class="text-xs text-slate-400" id="cart-subtitle">Add items to analyze your grocery haul</p>
+                    </div>
+                    <button onclick="openCustomItemModal()" class="px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-xs font-bold active:scale-95 transition">
+                        + Custom Item
+                    </button>
+                </div>
+
+                <div class="flex items-center gap-4">
+                    <div class="relative w-24 h-24 flex-shrink-0 flex items-center justify-center">
+                        <svg class="w-24 h-24 -rotate-90" viewBox="0 0 100 100">
+                            <circle cx="50" cy="50" r="42" stroke="#1e293b" stroke-width="9" fill="none"/>
+                            <circle id="cart-score-ring" cx="50" cy="50" r="42" stroke="#10b981" stroke-width="9" fill="none"
+                                stroke-linecap="round" stroke-dasharray="263.89" stroke-dashoffset="263.89" class="transition-all duration-500"/>
+                        </svg>
+                        <div class="absolute inset-0 flex flex-col items-center justify-center">
+                            <span id="cart-score-val" class="text-2xl font-extrabold text-white">--</span>
+                            <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Score</span>
+                        </div>
+                    </div>
+
+                    <div class="flex-1 grid grid-cols-2 gap-2.5">
+                        <div class="bg-slate-900/80 rounded-xl p-2.5 border border-slate-800">
+                            <div class="text-[11px] text-slate-400 font-medium">Organic</div>
+                            <div id="cart-organic-pct" class="text-lg font-extrabold text-emerald-400">0%</div>
+                        </div>
+                        <div class="bg-slate-900/80 rounded-xl p-2.5 border border-slate-800">
+                            <div class="text-[11px] text-slate-400 font-medium">Additives</div>
+                            <div id="cart-additives-total" class="text-lg font-extrabold text-amber-400">0</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Stacked Processing Breakdown Bar -->
+                <div class="space-y-1.5">
+                    <div class="flex justify-between text-[11px] font-medium text-slate-400">
+                        <span class="text-emerald-400">Whole/Min: <b id="bar-whole-pct">0%</b></span>
+                        <span class="text-amber-400">Processed: <b id="bar-proc-pct">0%</b></span>
+                        <span class="text-rose-400">Ultra: <b id="bar-ultra-pct">0%</b></span>
+                    </div>
+                    <div class="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden flex">
+                        <div id="bar-whole" class="bg-emerald-500 h-full transition-all duration-500" style="width:0%"></div>
+                        <div id="bar-proc" class="bg-amber-400 h-full transition-all duration-500" style="width:0%"></div>
+                        <div id="bar-ultra" class="bg-rose-500 h-full transition-all duration-500" style="width:0%"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Cart Items List -->
+            <div id="cart-items-list" class="space-y-2.5"></div>
+
+            <!-- Cart Actions -->
+            <div id="cart-actions-bar" class="hidden grid grid-cols-2 gap-2.5">
+                <button onclick="clearCheckedCartItems()" class="py-2.5 px-3 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold active:scale-95 transition">
+                    Clear Checked
+                </button>
+                <button onclick="finishShoppingTrip()" class="py-2.5 px-3 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold shadow-lg shadow-emerald-500/20 active:scale-95 transition">
+                    Finish Shopping Trip
+                </button>
+            </div>
+
+            <!-- Collapsible Past Shopping Trips -->
+            <details id="past-trips-section" class="hidden bg-card/70 rounded-2xl border border-slate-800 p-4">
+                <summary class="cursor-pointer list-none flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-400">
+                    <span>Past Shopping Trips (<span id="past-trips-count">0</span>)</span>
+                    <span class="text-slate-500">▼</span>
+                </summary>
+                <div id="past-trips-list" class="space-y-2 mt-3"></div>
+            </details>
+
+        </section>
+
+        <!-- ===================== TAB 4: HISTORY ===================== -->
+        <section id="tab-history" class="hidden space-y-4">
+            <div class="space-y-2.5">
+                <div class="relative">
+                    <i data-lucide="search" class="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                    <input id="history-search" type="text" placeholder="Search scanned &amp; inspected foods..." oninput="renderHistory()"
+                        class="w-full bg-card border border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500">
+                </div>
+                <div class="flex gap-2 overflow-x-auto no-scrollbar pb-1" id="history-filters"></div>
+            </div>
+
+            <div id="history-list" class="space-y-2.5"></div>
+        </section>
+
+        <!-- ===================== TAB 5: PREFS ===================== -->
+        <section id="tab-prefs" class="hidden space-y-4">
+
+            <!-- Ingredient Red-Flag Alerts -->
+            <div class="bg-card rounded-2xl border border-slate-800 p-4 space-y-3">
+                <div>
+                    <h2 class="text-base font-bold text-white">Ingredient Red-Flag Alerts</h2>
+                    <p class="text-xs text-slate-400">Customize what PureCart flags on every scan and store item.</p>
+                </div>
+                <div class="divide-y divide-slate-800/80" id="prefs-toggles-list"></div>
+            </div>
+
+            <!-- Allergen Watchlist -->
+            <div class="bg-card rounded-2xl border border-slate-800 p-4 space-y-3">
+                <div>
+                    <h2 class="text-base font-bold text-white">Allergen Watchlist</h2>
+                    <p class="text-xs text-slate-400">Highlight these allergens in scanned &amp; store products.</p>
+                </div>
+                <div class="flex flex-wrap gap-2" id="allergen-pills"></div>
+            </div>
+
+            <!-- Visual Organic Label & NOVA 1-4 Guide -->
+            <div class="bg-card rounded-2xl border border-slate-800 p-4 space-y-2.5">
+                <h2 class="text-base font-bold text-white">Organic Label &amp; NOVA Guide</h2>
+                <details class="group bg-slate-900/70 rounded-xl border border-slate-800 p-3">
+                    <summary class="cursor-pointer list-none flex items-center justify-between text-xs font-bold text-emerald-300">
+                        <span>NOVA 1–4 Processing Groups</span>
+                        <span class="text-slate-500 group-open:rotate-180 transition">▼</span>
+                    </summary>
+                    <div class="mt-2.5 space-y-1.5 text-xs text-slate-300 leading-relaxed">
+                        <p><b class="text-emerald-400">NOVA 1 • Whole Food:</b> Fresh fruits, vegetables, oats, eggs, plain yogurt, unprocessed meats.</p>
+                        <p><b class="text-emerald-300">NOVA 2 • Culinary:</b> Extra virgin olive oil, butter, honey, salt, maple syrup.</p>
+                        <p><b class="text-amber-400">NOVA 3 • Processed:</b> Canned beans, fresh bread, cheese, hummus with simple ingredients.</p>
+                        <p><b class="text-rose-400">NOVA 4 • Ultra-Processed:</b> Industrial formulations with synthetic dyes, artificial sweeteners, HFCS, or emulsifiers.</p>
+                    </div>
+                </details>
+
+                <details class="group bg-slate-900/70 rounded-xl border border-slate-800 p-3">
+                    <summary class="cursor-pointer list-none flex items-center justify-between text-xs font-bold text-emerald-300">
+                        <span>Organic Labels Explained</span>
+                        <span class="text-slate-500 group-open:rotate-180 transition">▼</span>
+                    </summary>
+                    <div class="mt-2.5 space-y-1.5 text-xs text-slate-300 leading-relaxed">
+                        <p><b class="text-emerald-400">Certified Organic:</b> 95%+ certified organic ingredients; no synthetic pesticides, GMOs, or artificial dyes.</p>
+                        <p><b class="text-teal-300">Organic Ingredients:</b> Contains organic ingredients (e.g., "Made with Organic" 70%+).</p>
+                        <p><b class="text-slate-400">Not Listed Organic:</b> No organic certification listed in product metadata.</p>
+                    </div>
+                </details>
+            </div>
+
+            <!-- Cache & Data Management -->
+            <div class="bg-card rounded-2xl border border-slate-800 p-4 space-y-3">
+                <div>
+                    <h2 class="text-sm font-bold text-white">Cache &amp; Data Management</h2>
+                    <p class="text-xs text-slate-400"><span id="cache-count-label">0</span> products &amp; <span id="store-cache-count-label">0</span> store queries cached locally</p>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                    <button onclick="clearAllCaches()" class="py-2.5 px-3 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold active:scale-95 transition">
+                        Clear Caches
+                    </button>
+                    <button onclick="openResetModal()" class="py-2.5 px-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-bold active:scale-95 transition">
+                        Reset All Data
+                    </button>
+                </div>
+            </div>
+
+        </section>
+
+    </main>
+
+    <!-- Fixed Bottom 5-Tab Navigation Bar -->
+    <nav class="fixed bottom-0 left-0 right-0 z-40 bg-base/95 backdrop-blur-lg border-t border-slate-800/90 safe-bottom">
+        <div class="max-w-lg mx-auto grid grid-cols-5 pt-2 px-1">
+            <button onclick="switchTab('scan')" id="nav-scan" class="nav-btn flex flex-col items-center gap-1 py-1 text-emerald-400">
+                <i data-lucide="scan-barcode" class="w-5 h-5"></i>
+                <span class="text-[10px] font-semibold">Scan</span>
+            </button>
+
+            <button onclick="switchTab('stores')" id="nav-stores" class="nav-btn flex flex-col items-center gap-1 py-1 text-slate-400">
+                <i data-lucide="store" class="w-5 h-5"></i>
+                <span class="text-[10px] font-semibold">Stores</span>
+            </button>
+
+            <button onclick="switchTab('cart')" id="nav-cart" class="nav-btn relative flex flex-col items-center gap-1 py-1 text-slate-400">
+                <div class="relative">
+                    <i data-lucide="shopping-cart" class="w-5 h-5"></i>
+                    <span id="nav-cart-badge" class="hidden absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-extrabold flex items-center justify-center">0</span>
+                </div>
+                <span class="text-[10px] font-semibold">Cart</span>
+            </button>
+
+            <button onclick="switchTab('history')" id="nav-history" class="nav-btn flex flex-col items-center gap-1 py-1 text-slate-400">
+                <i data-lucide="clock" class="w-5 h-5"></i>
+                <span class="text-[10px] font-semibold">History</span>
+            </button>
+
+            <button onclick="switchTab('prefs')" id="nav-prefs" class="nav-btn flex flex-col items-center gap-1 py-1 text-slate-400">
+                <i data-lucide="sliders-horizontal" class="w-5 h-5"></i>
+                <span class="text-[10px] font-semibold">Prefs</span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- Bottom-Sheet Product Detail Modal (for Store Items & History) -->
+    <div id="product-detail-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeProductDetailModal()">
+        <div class="bg-card w-full max-w-lg max-h-[88vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border-t sm:border border-slate-700 shadow-2xl">
+            <div class="sticky top-0 z-10 bg-card/95 backdrop-blur px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+                <span class="text-xs font-bold uppercase tracking-wider text-emerald-400">Product Analysis</span>
+                <button onclick="closeProductDetailModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+            <div id="product-detail-modal-body" class="p-4 pb-8"></div>
+        </div>
+    </div>
+
+    <!-- Custom Item Modal -->
+    <div id="custom-item-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-4" onclick="if(event.target===this) closeCustomItemModal()">
+        <div class="bg-card w-full max-w-md rounded-2xl border border-slate-700 p-5 space-y-4 shadow-2xl">
+            <div class="flex items-center justify-between">
+                <h3 class="text-base font-bold text-white">Add Custom Item</h3>
+                <button onclick="closeCustomItemModal()" class="text-slate-400 hover:text-white text-lg font-bold px-2">&times;</button>
+            </div>
+            <div class="space-y-3">
+                <div>
+                    <label class="text-xs font-semibold text-slate-400 block mb-1">Item Name</label>
+                    <input id="custom-item-name" type="text" placeholder="e.g., Fresh Avocados, Wild Salmon"
+                        class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500">
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                    <div>
+                        <label class="text-xs font-semibold text-slate-400 block mb-1">Processing (NOVA)</label>
+                        <select id="custom-item-nova" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-emerald-500">
+                            <option value="1">NOVA 1 • Whole Food</option>
+                            <option value="2">NOVA 2 • Culinary</option>
+                            <option value="3">NOVA 3 • Processed</option>
+                            <option value="4">NOVA 4 • Ultra-Processed</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="text-xs font-semibold text-slate-400 block mb-1">Quantity</label>
+                        <input id="custom-item-qty" type="number" min="1" value="1"
+                            class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-emerald-500">
+                    </div>
+                </div>
+                <label class="flex items-center gap-2.5 bg-slate-900/80 border border-slate-800 rounded-xl p-3 cursor-pointer">
+                    <input id="custom-item-organic" type="checkbox" checked class="accent-emerald-500 w-4 h-4">
+                    <span class="text-xs font-semibold text-emerald-300">Certified Organic</span>
+                </label>
+            </div>
+            <div class="flex gap-2.5 pt-1">
+                <button onclick="closeCustomItemModal()" class="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold">Cancel</button>
+                <button onclick="submitCustomItem()" class="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold">Add to Cart</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Reset Confirmation Modal -->
+    <div id="reset-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this) closeResetModal()">
+        <div class="bg-card w-full max-w-sm rounded-2xl border border-rose-500/30 p-5 space-y-4 shadow-2xl">
+            <h3 class="text-base font-bold text-white">Reset All PureCart Data?</h3>
+            <p class="text-xs text-slate-400 leading-relaxed">This clears your cart, history, safe/avoid lists, past trips, preferences, and cached product/store data.</p>
+            <div class="flex gap-2.5">
+                <button onclick="closeResetModal()" class="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-200 text-xs font-bold">Cancel</button>
+                <button onclick="confirmResetAllData()" class="flex-1 py-2.5 rounded-xl bg-rose-500 text-white text-xs font-extrabold">Reset Everything</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-[60] pointer-events-none opacity-0 transition-all duration-300 translate-y-2">
+        <div id="toast-inner" class="px-4 py-2.5 rounded-xl bg-slate-900/95 border border-emerald-500/40 text-xs font-semibold text-white shadow-2xl backdrop-blur-md whitespace-nowrap">
+            Notification
+        </div>
+    </div>
+
+    <script>
+        /* ============================================================================
+           PURECART — STATE, STORAGE & DEMO BARCODES
+           ============================================================================ */
+        const KEYS = {
+            PRODUCT_CACHE: 'purecart_barcode_cache_v2',
+            STORE_CACHE: 'purecart_store_cache_v1',
+            CART: 'purecart_cart_v2',
+            HISTORY: 'purecart_history_v2',
+            SAFE: 'purecart_safe_v2',
+            AVOID: 'purecart_avoid_v2',
+            PREFS: 'purecart_prefs_v2',
+            TRIPS: 'purecart_trips_v2'
+        };
+
+        const DEFAULT_PREFS = {
+            flagHFCS: true,
+            flagSweeteners: true,
+            flagDyes: true,
+            flagSeedOils: false,
+            flagPreservatives: true,
+            flagGums: false,
+            flagNaturalFlavors: false,
+            flagPalmOil: false,
+            allergens: [] // ['dairy', 'soy', 'gluten', 'peanuts', 'treenuts', 'eggs', 'sesame']
+        };
+
+        // 5 Pre-Seeded Offline Demo Barcodes
+        const DEMO_PRODUCTS = {
+            '0039978001511': {
+                code: '0039978001511',
+                product_name: 'Certified Organic Old Fashioned Rolled Oats',
+                brands: "Bob's Red Mill",
+                labels_tags: ['en:organic', 'en:usda-organic'],
+                labels: 'USDA Organic, Certified Organic',
+                nova_group: 1,
+                additives_n: 0,
+                additives_tags: [],
+                serving_size: '45g (1/2 cup)',
+                ingredients_text: 'Organic whole grain rolled oats.',
+                allergens_tags: [],
+                nutriments: { 'energy-kcal_serving': 170, sugars_serving: 1, sodium_serving: 0, fiber_serving: 5, proteins_serving: 6 }
+            },
+            '0052159011220': {
+                code: '0052159011220',
+                product_name: 'Organic Plain Whole Milk Greek Yogurt',
+                brands: 'Stonyfield Organic',
+                labels_tags: ['en:organic', 'en:usda-organic'],
+                labels: 'USDA Organic',
+                nova_group: 1,
+                additives_n: 0,
+                additives_tags: [],
+                serving_size: '170g (3/4 cup)',
+                ingredients_text: 'Cultured pasteurized organic whole milk, live active cultures.',
+                allergens_tags: ['en:milk'],
+                nutriments: { 'energy-kcal_serving': 150, sugars_serving: 6, sodium_serving: 0.065, fiber_serving: 0, proteins_serving: 16 }
+            },
+            '0099482435912': {
+                code: '0099482435912',
+                product_name: 'Organic Extra Virgin Olive Oil',
+                brands: '365 by Whole Foods Market',
+                labels_tags: ['en:organic', 'en:usda-organic'],
+                labels: 'USDA Organic, Cold Pressed',
+                nova_group: 2,
+                additives_n: 0,
+                additives_tags: [],
+                serving_size: '15ml (1 tbsp)',
+                ingredients_text: 'Organic extra virgin olive oil.',
+                allergens_tags: [],
+                nutriments: { 'energy-kcal_serving': 120, sugars_serving: 0, sodium_serving: 0, fiber_serving: 0, proteins_serving: 0 }
+            },
+            '0049000028904': {
+                code: '0049000028904',
+                product_name: 'Conventional Cola Soda',
+                brands: 'Classic Cola',
+                labels_tags: [],
+                labels: '',
+                nova_group: 4,
+                additives_n: 3,
+                additives_tags: ['en:e150d', 'en:e338', 'en:e211'],
+                serving_size: '355ml (1 can)',
+                ingredients_text: 'Carbonated water, high fructose corn syrup, caramel color, phosphoric acid, natural flavors, caffeine.',
+                allergens_tags: [],
+                nutriments: { 'energy-kcal_serving': 140, sugars_serving: 39, sodium_serving: 0.045, fiber_serving: 0, proteins_serving: 0 }
+            },
+            '0024100440702': {
+                code: '0024100440702',
+                product_name: 'Ultra-Processed Cheddar Cheese Crackers',
+                brands: 'SnackBox',
+                labels_tags: [],
+                labels: '',
+                nova_group: 4,
+                additives_n: 5,
+                additives_tags: ['en:e319', 'en:e110', 'en:e102', 'en:e322', 'en:e621'],
+                serving_size: '30g (27 crackers)',
+                ingredients_text: 'Enriched flour, vegetable oil (soybean and palm oil with TBHQ for freshness), cheese made with skim milk, salt, yellow 5, yellow 6, soy lecithin, monosodium glutamate.',
+                allergens_tags: ['en:wheat', 'en:milk', 'en:soybeans'],
+                nutriments: { 'energy-kcal_serving': 150, sugars_serving: 0, sodium_serving: 0.23, fiber_serving: 1, proteins_serving: 3 }
+            }
+        };
+
+        let state = {
+            activeTab: 'scan',
+            currentProduct: null,
+            modalProduct: null,
+            modalStoreName: '',
+            cart: loadJSON(KEYS.CART, []),
+            history: loadJSON(KEYS.HISTORY, []),
+            safeList: loadJSON(KEYS.SAFE, []),
+            avoidList: loadJSON(KEYS.AVOID, []),
+            prefs: Object.assign({}, DEFAULT_PREFS, loadJSON(KEYS.PREFS, {})),
+            trips: loadJSON(KEYS.TRIPS, []),
+            historyFilter: 'all',
+            // Stores tab state
+            nearbyRadiusMiles: 5,
+            nearbyStores: [],
+            activeStore: null, // { name, subtitle, chainKey }
+            storeItemsRaw: [],
+            storeItemsAnalyzed: [],
+            storePage: 1,
+            storeFilter: 'all', // all | organic | whole | clean | ultra
+            storeCategory: 'all', // all | snacks | beverages | dairy | breakfast | pantry | frozen | produce
+            storeQuery: '',
+            storeIsOfflineSample: false
+        };
+
+        function loadJSON(key, fallback) {
+            try {
+                const raw = localStorage.getItem(key);
+                return raw ? JSON.parse(raw) : fallback;
+            } catch (e) {
+                return fallback;
+            }
+        }
+
+        function saveJSON(key, val) {
+            try {
+                localStorage.setItem(key, JSON.stringify(val));
+            } catch (e) {
+                console.warn('Storage error:', e);
+            }
+        }
+
+        function refreshIcons() {
+            if (window.lucide && typeof window.lucide.createIcons === 'function') {
+                window.lucide.createIcons();
+            }
+        }
+
+        /* ============================================================================
+           TOAST NOTIFICATIONS
+           ============================================================================ */
+        let toastTimer = null;
+        function showToast(msg, tone = 'emerald') {
+            const el = document.getElementById('toast');
+            const inner = document.getElementById('toast-inner');
+            inner.textContent = msg;
+            inner.className = 'px-4 py-2.5 rounded-xl bg-slate-900/95 text-xs font-semibold text-white shadow-2xl backdrop-blur-md whitespace-nowrap border ' +
+                (tone === 'rose' ? 'border-rose-500/50' : tone === 'amber' ? 'border-amber-500/50' : 'border-emerald-500/40');
+            el.classList.remove('opacity-0', 'translate-y-2');
+            el.classList.add('opacity-100', 'translate-y-0');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                el.classList.add('opacity-0', 'translate-y-2');
+                el.classList.remove('opacity-100', 'translate-y-0');
+            }, 2400);
+        }
+
+        /* ============================================================================
+           NAVIGATION & TABS
+           ============================================================================ */
+        function switchTab(tab) {
+            if (state.activeTab === 'scan' && tab !== 'scan') {
+                stopLiveScanner();
+            }
+            state.activeTab = tab;
+
+            ['scan', 'stores', 'cart', 'history', 'prefs'].forEach(t => {
+                document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tab);
+                const btn = document.getElementById(`nav-${t}`);
+                btn.classList.toggle('text-emerald-400', t === tab);
+                btn.classList.toggle('text-slate-400', t !== tab);
+            });
+
+            if (tab === 'cart') renderCart();
+            if (tab === 'history') renderHistory();
+            if (tab === 'prefs') renderPrefs();
+            refreshIcons();
+            window.scrollTo({ top: 0, behavior: 'instant' });
+        }
+
+        /* ============================================================================
+           ORGANIC, NOVA & RED-FLAG ANALYZER ENGINE
+           ============================================================================ */
+        const RED_FLAG_RULES = [
+            { key: 'flagHFCS', label: 'HFCS', severity: 'rose', regex: /\b(high\s*fructose\s*corn\s*syrup|corn\s*syrup\s*solids|glucose-fructose)\b/gi },
+            { key: 'flagSweeteners', label: 'Artificial Sweetener', severity: 'rose', regex: /\b(sucralose|aspartame|acesulfame(\s*potassium|\s*k)?|saccharin|neotame|advantame)\b/gi },
+            { key: 'flagDyes', label: 'Synthetic Dye', severity: 'rose', regex: /\b(red\s*40|red\s*3|yellow\s*5|yellow\s*6|blue\s*1|blue\s*2|green\s*3|artificial\s*colou?r|fd&c)\b/gi },
+            { key: 'flagSeedOils', label: 'Refined Seed Oil', severity: 'amber', regex: /\b(canola\s*oil|soybean\s*oil|corn\s*oil|cottonseed\s*oil|safflower\s*oil|grapeseed\s*oil|rapeseed\s*oil)\b/gi },
+            { key: 'flagPreservatives', label: 'Preservative', severity: 'rose', regex: /\b(bha|bht|tbhq|sodium\s*nitrite|sodium\s*nitrate|potassium\s*sorbate|sodium\s*benzoate|propyl\s*gallate|monosodium\s*glutamate)\b/gi },
+            { key: 'flagGums', label: 'Carrageenan / Gum', severity: 'amber', regex: /\b(carrageenan|xanthan\s*gum|guar\s*gum|gellan\s*gum|locust\s*bean\s*gum|cellulose\s*gum)\b/gi },
+            { key: 'flagNaturalFlavors', label: 'Natural Flavors', severity: 'amber', regex: /\b(natural\s*flavou?rs?)\b/gi },
+            { key: 'flagPalmOil', label: 'Palm Oil', severity: 'amber', regex: /\b(palm\s*oil|palm\s*kernel\s*oil)\b/gi }
+        ];
+
+        const ALLERGEN_RULES = {
+            dairy: { label: 'Milk / Dairy', regex: /\b(milk|whey|casein|butter|cheese|cream|lactose|yogurt)\b/gi, tag: 'milk' },
+            soy: { label: 'Soy', regex: /\b(soy|soybean|soy\s*lecithin|tofu|edamame)\b/gi, tag: 'soy' },
+            gluten: { label: 'Wheat / Gluten', regex: /\b(wheat|barley|rye|gluten|malt)\b/gi, tag: 'gluten' },
+            peanuts: { label: 'Peanuts', regex: /\b(peanut|peanuts)\b/gi, tag: 'peanut' },
+            treenuts: { label: 'Tree Nuts', regex: /\b(almond|walnut|cashew|pecan|hazelnut|pistachio|macadamia|brazil\s*nut)\b/gi, tag: 'nut' },
+            eggs: { label: 'Eggs', regex: /\b(egg|eggs|egg\s*white|egg\s*yolk|albumin)\b/gi, tag: 'egg' },
+            sesame: { label: 'Sesame', regex: /\b(sesame|tahini)\b/gi, tag: 'sesame' }
+        };
+
+        function analyzeProduct(raw) {
+            const name = raw.product_name || raw.product_name_en || 'Scanned Food Item';
+            const brand = raw.brands || 'Unknown Brand';
+            const code = String(raw.code || '').trim();
+            const ingredientsRaw = raw.ingredients_text_en || raw.ingredients_text || '';
+            const ingredientsLower = ingredientsRaw.toLowerCase();
+
+            // 1. Organic Status
+            const labelTags = Array.isArray(raw.labels_tags) ? raw.labels_tags.map(t => String(t).toLowerCase()) : [];
+            const labelStr = String(raw.labels || '').toLowerCase();
+            const isCertifiedOrganic =
+                labelTags.some(t => t.includes('organic') || t.includes('usda-organic') || t.includes('bio') || t.includes('certified-organic')) ||
+                /\b(usda\s*organic|certified\s*organic|100%\s*organic)\b/.test(labelStr) ||
+                /\borganic\b/.test(name.toLowerCase());
+
+            const hasOrganicIngredients = !isCertifiedOrganic && (/\borganic\b/.test(ingredientsLower) || /\bmade\s+with\s+organic\b/.test(labelStr));
+
+            let organicStatus = 'none';
+            let organicLabel = 'Not Listed Organic';
+            if (isCertifiedOrganic) {
+                organicStatus = 'certified';
+                organicLabel = 'Certified Organic';
+            } else if (hasOrganicIngredients) {
+                organicStatus = 'partial';
+                organicLabel = 'Organic Ingredients';
+            }
+
+            // 2. Additives
+            const additivesTags = Array.isArray(raw.additives_tags)
+                ? raw.additives_tags.map(t => String(t).replace(/^[a-z]{2}:/i, '').toUpperCase())
+                : [];
+            const additivesCount = typeof raw.additives_n === 'number' ? raw.additives_n : additivesTags.length;
+
+            // 3. Red Flags & Allergens
+            const flags = [];
+            const matchedTerms = new Set();
+
+            RED_FLAG_RULES.forEach(rule => {
+                if (!state.prefs[rule.key]) return;
+                const matches = ingredientsRaw.match(rule.regex);
+                if (matches) {
+                    [...new Set(matches.map(m => m.trim()))].forEach(term => {
+                        matchedTerms.add(term.toLowerCase());
+                        flags.push({ term, category: rule.label, severity: rule.severity });
+                    });
+                }
+            });
+
+            const allergenTags = Array.isArray(raw.allergens_tags) ? raw.allergens_tags.map(t => String(t).toLowerCase()) : [];
+            (state.prefs.allergens || []).forEach(aKey => {
+                const rule = ALLERGEN_RULES[aKey];
+                if (!rule) return;
+                const tagHit = allergenTags.some(t => t.includes(rule.tag));
+                const textMatches = ingredientsRaw.match(rule.regex);
+                if (tagHit || textMatches) {
+                    flags.push({ term: rule.label, category: 'Allergen', severity: 'rose' });
+                    if (textMatches) textMatches.forEach(m => matchedTerms.add(m.trim().toLowerCase()));
+                }
+            });
+
+            // 4. NOVA Processing Group
+            let nova = Number(raw.nova_group) || 0;
+            let novaLabel = 'Processing: Unknown';
+            let novaTier = 'unknown';
+
+            if (nova === 1) {
+                novaLabel = 'NOVA 1 • Whole Food';
+                novaTier = 'whole';
+            } else if (nova === 2) {
+                novaLabel = 'NOVA 2 • Culinary';
+                novaTier = 'whole';
+            } else if (nova === 3) {
+                novaLabel = 'NOVA 3 • Processed';
+                novaTier = 'processed';
+            } else if (nova === 4) {
+                novaLabel = 'NOVA 4 • Ultra-Processed';
+                novaTier = 'ultra';
+            } else if (additivesCount >= 3 || flags.some(f => f.severity === 'rose')) {
+                nova = 4;
+                novaLabel = 'NOVA 4 • Ultra-Processed';
+                novaTier = 'ultra';
+            } else if (additivesCount >= 1) {
+                nova = 3;
+                novaLabel = 'NOVA 3 • Processed';
+                novaTier = 'processed';
+            }
+
+            // 5. Cleanliness Score (0-100)
+            let score = 68;
+            if (nova === 1) score = 92;
+            else if (nova === 2) score = 86;
+            else if (nova === 3) score = 68;
+            else if (nova === 4) score = 38;
+
+            if (organicStatus === 'certified') score += 8;
+            else if (organicStatus === 'partial') score += 4;
+
+            score -= Math.min(20, additivesCount * 3);
+            score -= Math.min(24, flags.filter(f => f.severity === 'rose').length * 6);
+            score -= Math.min(12, flags.filter(f => f.severity === 'amber').length * 3);
+            score = Math.max(5, Math.min(100, Math.round(score)));
+
+            // 6. Nutrition Snapshot
+            const n = raw.nutriments || {};
+            const per100 = n['energy-kcal_serving'] === undefined && n['energy-kcal_100g'] !== undefined;
+            const nutrition = {
+                basis: raw.serving_size ? `Per serving (${raw.serving_size})` : (per100 ? 'Per 100g' : 'Per serving'),
+                calories: Math.round(n['energy-kcal_serving'] ?? n['energy-kcal_100g'] ?? 0),
+                sugar: round1(n.sugars_serving ?? n.sugars_100g ?? 0),
+                sodiumMg: Math.round(((n.sodium_serving ?? n.sodium_100g ?? 0) * 1000)),
+                fiber: round1(n.fiber_serving ?? n.fiber_100g ?? 0),
+                protein: round1(n.proteins_serving ?? n.proteins_100g ?? 0)
+            };
+
+            return {
+                code,
+                name,
+                brand,
+                image: raw.image_front_small_url || '',
+                organicStatus,
+                organicLabel,
+                nova,
+                novaLabel,
+                novaTier,
+                score,
+                additivesCount,
+                additivesTags,
+                flags,
+                matchedTerms: [...matchedTerms],
+                ingredientsRaw,
+                nutrition,
+                raw
+            };
+        }
+
+        function round1(val) {
+            return Math.round((Number(val) || 0) * 10) / 10;
+        }
+
+        function escapeHTML(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function scoreColorClass(score) {
+            if (score >= 75) return { stroke: '#10b981', text: 'text-emerald-400', bg: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300' };
+            if (score >= 45) return { stroke: '#fbbf24', text: 'text-amber-400', bg: 'bg-amber-500/15 border-amber-500/30 text-amber-300' };
+            return { stroke: '#f43f5e', text: 'text-rose-400', bg: 'bg-rose-500/15 border-rose-500/30 text-rose-300' };
+        }
+
+        function highlightIngredients(text, terms) {
+            if (!text) return '<span class="text-slate-500 italic">Ingredients list not provided in database.</span>';
+            let safe = escapeHTML(text);
+            if (!terms || !terms.length) return safe;
+            const sorted = [...terms].sort((a, b) => b.length - a.length);
+            sorted.forEach(term => {
+                const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                safe = safe.replace(new RegExp(`(${escaped})`, 'gi'), '<mark class="bg-rose-500/25 text-rose-200 px-1 rounded font-semibold">$1</mark>');
+            });
+            return safe;
+        }
+
+        function buildProductCardHTML(p, context = 'scan', storeName = '') {
+            const sc = scoreColorClass(p.score);
+            const circumference = 2 * Math.PI * 34;
+            const offset = circumference - (p.score / 100) * circumference;
+            const isSafe = state.safeList.includes(p.code);
+            const isAvoid = state.avoidList.includes(p.code);
+
+            const thumbHtml = p.image
+                ? `<img src="${escapeHTML(p.image)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" class="w-14 h-14 rounded-xl object-cover bg-slate-900 border border-slate-800 flex-shrink-0">
+                   <div style="display:none" class="w-14 h-14 rounded-xl bg-slate-900 border border-slate-800 items-center justify-center text-emerald-400/70 flex-shrink-0"><i data-lucide="package" class="w-6 h-6"></i></div>`
+                : `<div class="w-14 h-14 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center text-emerald-400/70 flex-shrink-0"><i data-lucide="package" class="w-6 h-6"></i></div>`;
+
+            const organicBadge = p.organicStatus === 'certified'
+                ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/40">✓ Certified Organic</span>`
+                : p.organicStatus === 'partial'
+                ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-teal-500/15 text-teal-300 border border-teal-500/40">◐ Organic Ingredients</span>`
+                : `<span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">Not Listed Organic</span>`;
+
+            const novaBadgeClass = p.novaTier === 'whole'
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                : p.novaTier === 'processed'
+                ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                : p.novaTier === 'ultra'
+                ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                : 'bg-slate-800 text-slate-400 border-slate-700';
+
+            const flagsHtml = p.flags.length
+                ? `<div class="space-y-1.5">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-rose-400">Flagged Ingredients &amp; Allergens (${p.flags.length})</div>
+                        <div class="flex flex-wrap gap-1.5">
+                            ${p.flags.map(f => `<span class="px-2 py-0.5 rounded-lg text-[11px] font-semibold ${f.severity === 'rose' ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'}">${escapeHTML(f.term)} <span class="opacity-70">• ${escapeHTML(f.category)}</span></span>`).join('')}
+                        </div>
+                   </div>`
+                : `<div class="flex items-center gap-2 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3 py-2">
+                        <span>✓</span><span>No ingredient red flags or watched allergens detected.</span>
+                   </div>`;
+
+            const additivesHtml = p.additivesCount > 0
+                ? `<div class="space-y-1.5">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-amber-400">Additives (${p.additivesCount})</div>
+                        <div class="flex flex-wrap gap-1.5">
+                            ${p.additivesTags.length
+                                ? p.additivesTags.map(a => `<span class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] font-mono text-amber-300">${escapeHTML(a)}</span>`).join('')
+                                : `<span class="text-xs text-slate-400">${p.additivesCount} additive(s) listed</span>`}
+                        </div>
+                   </div>`
+                : `<div class="text-xs text-slate-400">Additives: <span class="text-emerald-400 font-semibold">0 listed</span></div>`;
+
+            const addAction = context === 'modal'
+                ? `addModalProductToCart()`
+                : `addCurrentToCart()`;
+
+            return `
+                <div class="space-y-4">
+                    <div class="flex items-start justify-between gap-3">
+                        <div class="flex items-start gap-3 min-w-0 flex-1">
+                            ${thumbHtml}
+                            <div class="min-w-0 flex-1">
+                                <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 truncate">${escapeHTML(p.brand)}</div>
+                                <h2 class="text-base font-extrabold text-white leading-snug">${escapeHTML(p.name)}</h2>
+                                ${p.code ? `<div class="text-[10px] font-mono text-slate-500 mt-0.5">#${escapeHTML(p.code)}</div>` : ''}
+                            </div>
+                        </div>
+
+                        <div class="relative w-20 h-20 flex-shrink-0 flex items-center justify-center">
+                            <svg class="w-20 h-20 -rotate-90" viewBox="0 0 80 80">
+                                <circle cx="40" cy="40" r="34" stroke="#1e293b" stroke-width="7" fill="none"/>
+                                <circle cx="40" cy="40" r="34" stroke="${sc.stroke}" stroke-width="7" fill="none"
+                                    stroke-linecap="round" stroke-dasharray="${circumference.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"/>
+                            </svg>
+                            <div class="absolute inset-0 flex flex-col items-center justify-center">
+                                <span class="text-xl font-extrabold ${sc.text}">${p.score}</span>
+                                <span class="text-[9px] font-bold uppercase text-slate-400">Score</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap gap-1.5">
+                        ${organicBadge}
+                        <span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold border ${novaBadgeClass}">${escapeHTML(p.novaLabel)}</span>
+                        ${storeName ? `<span class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/30">${escapeHTML(storeName)}</span>` : ''}
+                    </div>
+
+                    ${flagsHtml}
+                    ${additivesHtml}
+
+                    <div class="space-y-1.5">
+                        <div class="flex items-center justify-between text-[11px] text-slate-400">
+                            <span class="font-bold uppercase tracking-wider">Nutrition Snapshot</span>
+                            <span>${escapeHTML(p.nutrition.basis)}</span>
+                        </div>
+                        <div class="grid grid-cols-5 gap-1.5 text-center">
+                            <div class="bg-slate-900/80 rounded-xl py-2 px-1 border border-slate-800">
+                                <div class="text-xs font-extrabold text-white">${p.nutrition.calories}</div>
+                                <div class="text-[10px] text-slate-400">Cal</div>
+                            </div>
+                            <div class="bg-slate-900/80 rounded-xl py-2 px-1 border border-slate-800">
+                                <div class="text-xs font-extrabold text-amber-300">${p.nutrition.sugar}g</div>
+                                <div class="text-[10px] text-slate-400">Sugar</div>
+                            </div>
+                            <div class="bg-slate-900/80 rounded-xl py-2 px-1 border border-slate-800">
+                                <div class="text-xs font-extrabold text-slate-200">${p.nutrition.sodiumMg}mg</div>
+                                <div class="text-[10px] text-slate-400">Sodium</div>
+                            </div>
+                            <div class="bg-slate-900/80 rounded-xl py-2 px-1 border border-slate-800">
+                                <div class="text-xs font-extrabold text-emerald-300">${p.nutrition.fiber}g</div>
+                                <div class="text-[10px] text-slate-400">Fiber</div>
+                            </div>
+                            <div class="bg-slate-900/80 rounded-xl py-2 px-1 border border-slate-800">
+                                <div class="text-xs font-extrabold text-sky-300">${p.nutrition.protein}g</div>
+                                <div class="text-[10px] text-slate-400">Protein</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <details class="bg-slate-900/70 rounded-xl border border-slate-800 p-3" open>
+                        <summary class="cursor-pointer list-none flex items-center justify-between text-xs font-bold text-slate-300">
+                            <span>Ingredients List</span>
+                            <span class="text-slate-500 text-[11px]">Tap to toggle</span>
+                        </summary>
+                        <p class="mt-2 text-xs text-slate-300 leading-relaxed">
+                            ${highlightIngredients(p.ingredientsRaw, p.matchedTerms)}
+                        </p>
+                    </details>
+
+                    <div class="grid grid-cols-2 gap-2 pt-1">
+                        <button onclick="${addAction}" class="col-span-2 py-3 rounded-xl bg-emerald-500 text-slate-950 font-extrabold text-sm shadow-lg shadow-emerald-500/20 active:scale-[0.98] transition">
+                            + Add to Cart
+                        </button>
+                        <button onclick="toggleSafeAvoid('${escapeHTML(p.code)}', 'safe')" class="py-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition ${isSafe ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300' : 'bg-slate-800/80 border-slate-700 text-slate-300'}">
+                            <span>${isSafe ? '♥' : '♡'}</span> Safe List
+                        </button>
+                        <button onclick="toggleSafeAvoid('${escapeHTML(p.code)}', 'avoid')" class="py-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition ${isAvoid ? 'bg-rose-500/20 border-rose-500 text-rose-300' : 'bg-slate-800/80 border-slate-700 text-slate-300'}">
+                            <span>⊘</span> Avoid List
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        /* ============================================================================
+           SCAN TAB — FAST PARALLEL OPEN FOOD FACTS V2 + ZBAR LIVE & 4-PASS PHOTO
+           ============================================================================ */
+        const OFF_FIELDS = [
+            'code', 'product_name', 'product_name_en', 'brands', 'image_front_small_url',
+            'labels_tags', 'labels', 'nova_group', 'additives_n', 'additives_tags',
+            'ingredients_text', 'ingredients_text_en', 'allergens_tags',
+            'nutriments', 'serving_size', 'stores_tags'
+        ].join(',');
+
+        const barcodeMissCache = new Set();
+
+        async function fetchOpenFoodFactsProduct(code) {
+            const clean = String(code || '').replace(/\D/g, '');
+            if (!clean) return { product: null, source: 'invalid' };
+            if (DEMO_PRODUCTS[clean]) return { product: DEMO_PRODUCTS[clean], source: 'demo' };
+
+            const cache = loadJSON(KEYS.PRODUCT_CACHE, {});
+            if (cache[clean]) return { product: cache[clean], source: 'cache' };
+            if (barcodeMissCache.has(clean)) return { product: null, source: 'miss' };
+
+            const candidates = [clean];
+            if (/^\d{12}$/.test(clean)) candidates.push('0' + clean);
+            else if (/^0\d{12}$/.test(clean)) candidates.push(clean.slice(1));
+
+            const fetchOne = async (c) => {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 8000);
+                try {
+                    const res = await fetch(
+                        `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(c)}.json?fields=${OFF_FIELDS}`,
+                        { signal: controller.signal }
+                    );
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    const data = await res.json();
+                    if (data && data.status === 1 && data.product) {
+                        data.product.code = data.product.code || c;
+                        return data.product;
+                    }
+                    throw new Error('Not found');
+                } finally {
+                    clearTimeout(timer);
+                }
+            };
+
+            try {
+                const product = await Promise.any(candidates.map(fetchOne));
+                cache[clean] = product;
+                const keys = Object.keys(cache);
+                if (keys.length > 150) delete cache[keys[0]];
+                saveJSON(KEYS.PRODUCT_CACHE, cache);
+                updateCacheCountUI();
+                return { product, source: 'api' };
+            } catch (e) {
+                candidates.forEach(c => barcodeMissCache.add(c));
+                setTimeout(() => candidates.forEach(c => barcodeMissCache.delete(c)), 15000);
+                return { product: null, source: 'notfound' };
+            }
+        }
+
+        function setScannerStatus(text, badge = '', isError = false) {
+            const bar = document.getElementById('scanner-status-bar');
+            const textEl = document.getElementById('scanner-status-text');
+            const badgeEl = document.getElementById('scanner-status-badge');
+            bar.classList.remove('hidden');
+            textEl.textContent = text;
+            textEl.className = isError ? 'text-rose-300 truncate pr-2' : 'text-slate-200 truncate pr-2';
+            badgeEl.textContent = badge;
+            badgeEl.className = 'text-[11px] font-bold whitespace-nowrap ' + (isError ? 'text-rose-400' : 'text-emerald-400');
+        }
+
+        async function lookupBarcode(rawCode) {
+            const code = String(rawCode || '').replace(/\D/g, '');
+            if (!code) {
+                showToast('Please enter a valid barcode number', 'amber');
+                return;
+            }
+            document.getElementById('manual-barcode-input').value = code;
+            setScannerStatus(`Looking up ${code}...`, 'Searching');
+
+            const { product, source } = await fetchOpenFoodFactsProduct(code);
+            if (!product) {
+                setScannerStatus(`Barcode ${code} not found in Open Food Facts`, 'Not Found', true);
+                showToast('Product not found in database', 'rose');
+                return;
+            }
+
+            const analyzed = analyzeProduct(product);
+            state.currentProduct = analyzed;
+            addToHistory(analyzed);
+            renderProductResult(analyzed);
+
+            const srcLabel = source === 'cache' ? 'Instant Cache' : source === 'demo' ? 'Demo Item' : 'API v2';
+            setScannerStatus(`Found: ${analyzed.name}`, srcLabel);
+            document.getElementById('result-card-anchor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        function renderProductResult(p) {
+            const card = document.getElementById('product-result-card');
+            card.classList.remove('hidden');
+            card.innerHTML = `<div class="p-4">${buildProductCardHTML(p, 'scan')}</div>`;
+            refreshIcons();
+        }
+
+        // Live Camera Scanner (ZBar WASM)
+        let mediaStream = null;
+        let scanInterval = null;
+        let torchOn = false;
+        const scanCanvas = document.createElement('canvas');
+        const scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
+
+        async function startLiveScanner() {
+            stopLiveScanner();
+            const container = document.getElementById('camera-container');
+            const video = document.getElementById('scanner-video');
+            const overlay = document.getElementById('scanner-overlay');
+            const torchBtn = document.getElementById('torch-btn');
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                setScannerStatus('Camera unavailable. Use Scan Photo or Manual Lookup.', 'Unavailable', true);
+                showToast('Camera unavailable', 'amber');
+                return;
+            }
+
+            try {
+                container.classList.remove('hidden');
+                setScannerStatus('Starting rear camera...', 'Camera');
+                mediaStream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        facingMode: { ideal: 'environment' },
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 },
+                        focusMode: { ideal: 'continuous' }
+                    },
+                    audio: false
+                });
+                video.srcObject = mediaStream;
+                await video.play();
+
+                const track = mediaStream.getVideoTracks()[0];
+                const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+                torchBtn.classList.toggle('hidden', !caps.torch);
+                setScannerStatus('Point camera at a grocery barcode', 'Live');
+
+                scanInterval = setInterval(async () => {
+                    if (!video.videoWidth || !video.videoHeight) return;
+                    if (typeof zbarWasm === 'undefined' || !zbarWasm.scanImageData) return;
+
+                    scanCanvas.width = video.videoWidth;
+                    scanCanvas.height = video.videoHeight;
+                    scanCtx.drawImage(video, 0, 0, scanCanvas.width, scanCanvas.height);
+
+                    try {
+                        const imgData = scanCtx.getImageData(0, 0, scanCanvas.width, scanCanvas.height);
+                        const symbols = await zbarWasm.scanImageData(imgData);
+                        const ctxOv = overlay.getContext('2d');
+                        overlay.width = video.videoWidth;
+                        overlay.height = video.videoHeight;
+                        ctxOv.clearRect(0, 0, overlay.width, overlay.height);
+
+                        if (symbols && symbols.length > 0) {
+                            const sym = symbols[0];
+                            const decoded = sym.decode ? sym.decode() : '';
+                            if (sym.points && sym.points.length) {
+                                ctxOv.strokeStyle = '#10b981';
+                                ctxOv.lineWidth = 5;
+                                ctxOv.beginPath();
+                                sym.points.forEach((pt, idx) => idx === 0 ? ctxOv.moveTo(pt.x, pt.y) : ctxOv.lineTo(pt.x, pt.y));
+                                ctxOv.closePath();
+                                ctxOv.stroke();
+                            }
+                            if (decoded && /^\d{8,14}$/.test(decoded.trim())) {
+                                const found = decoded.trim();
+                                stopLiveScanner();
+                                lookupBarcode(found);
+                            }
+                        }
+                    } catch (e) {}
+                }, 150);
+            } catch (err) {
+                container.classList.add('hidden');
+                setScannerStatus('Camera permission denied. Try Scan Photo.', 'Error', true);
+                showToast('Could not access camera', 'rose');
+            }
+        }
+
+        function stopLiveScanner() {
+            if (scanInterval) { clearInterval(scanInterval); scanInterval = null; }
+            if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
+            torchOn = false;
+            const video = document.getElementById('scanner-video');
+            if (video) video.srcObject = null;
+            document.getElementById('camera-container').classList.add('hidden');
+        }
+
+        async function toggleTorch() {
+            if (!mediaStream) return;
+            const track = mediaStream.getVideoTracks()[0];
+            if (!track || !track.applyConstraints) return;
+            try {
+                torchOn = !torchOn;
+                await track.applyConstraints({ advanced: [{ torch: torchOn }] });
+                showToast(torchOn ? 'Flashlight ON' : 'Flashlight OFF');
+            } catch (e) {
+                showToast('Flashlight not supported', 'amber');
+            }
+        }
+
+        // 4-Pass Photo Decoder
+        async function handlePhotoUpload(event) {
+            const file = event.target.files && event.target.files[0];
+            event.target.value = '';
+            if (!file) return;
+            if (typeof zbarWasm === 'undefined' || !zbarWasm.scanImageData) {
+                setScannerStatus('Barcode engine offline. Enter barcode manually.', 'Offline', true);
+                return;
+            }
+            setScannerStatus('Analyzing photo (4-pass decoder)...', 'Scanning');
+            const img = new Image();
+            const url = URL.createObjectURL(file);
+            img.onload = async () => {
+                URL.revokeObjectURL(url);
+                const code = await decodeImage4Pass(img);
+                if (code) lookupBarcode(code);
+                else {
+                    setScannerStatus('No barcode detected. Try closer lighting or manual entry.', 'No Barcode', true);
+                    showToast('No barcode detected in photo', 'amber');
+                }
+            };
+            img.onerror = () => { URL.revokeObjectURL(url); setScannerStatus('Could not load image.', 'Error', true); };
+            img.src = url;
+        }
+
+        async function decodeImage4Pass(img) {
+            const c = document.createElement('canvas');
+            const ctx = c.getContext('2d', { willReadFrequently: true });
+            async function tryScan() {
+                try {
+                    const syms = await zbarWasm.scanImageData(ctx.getImageData(0, 0, c.width, c.height));
+                    if (syms && syms.length) {
+                        const txt = (syms[0].decode ? syms[0].decode() : '').trim();
+                        if (/^\d{8,14}$/.test(txt)) return txt;
+                    }
+                } catch (e) {}
+                return null;
+            }
+            // Pass 1: Full downscaled
+            const s1 = Math.min(1, 1600 / Math.max(img.width, img.height));
+            c.width = Math.round(img.width * s1); c.height = Math.round(img.height * s1);
+            ctx.drawImage(img, 0, 0, c.width, c.height);
+            let res = await tryScan(); if (res) return res;
+
+            // Pass 2: High-contrast grayscale
+            const s2 = Math.min(1, 1000 / Math.max(img.width, img.height));
+            c.width = Math.round(img.width * s2); c.height = Math.round(img.height * s2);
+            ctx.drawImage(img, 0, 0, c.width, c.height);
+            const id = ctx.getImageData(0, 0, c.width, c.height);
+            const d = id.data;
+            for (let i = 0; i < d.length; i += 4) {
+                const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+                const v = Math.max(0, Math.min(255, (g - 128) * 1.65 + 128));
+                d[i] = d[i + 1] = d[i + 2] = v;
+            }
+            ctx.putImageData(id, 0, 0);
+            res = await tryScan(); if (res) return res;
+
+            // Pass 3: Center & bottom crops
+            for (const s of [{ sy: 0.25, sh: 0.5 }, { sy: 0.5, sh: 0.45 }]) {
+                c.width = Math.min(1400, img.width);
+                c.height = Math.round(img.height * s.sh * (c.width / img.width));
+                ctx.drawImage(img, 0, img.height * s.sy, img.width, img.height * s.sh, 0, 0, c.width, c.height);
+                res = await tryScan(); if (res) return res;
+            }
+
+            // Pass 4: 90-degree rotation
+            const s4 = Math.min(1, 1200 / Math.max(img.width, img.height));
+            const rw = Math.round(img.width * s4), rh = Math.round(img.height * s4);
+            c.width = rh; c.height = rw;
+            ctx.save(); ctx.translate(c.width / 2, c.height / 2); ctx.rotate(Math.PI / 2);
+            ctx.drawImage(img, -rw / 2, -rh / 2, rw, rh); ctx.restore();
+            return await tryScan();
+        }
+
+        /* ============================================================================
+           STORES TAB — NEARBY FINDER (GPS + NOMINATIM + OVERPASS) & ITEM BROWSER
+           ============================================================================ */
+        const POPULAR_STORES = [
+            'Whole Foods', "Trader Joe's", 'Target', 'Walmart', 'Costco', 'Aldi',
+            'Sprouts', 'Stop & Shop', 'ShopRite', 'Wegmans', 'Kroger', 'Publix'
+        ];
+
+        const STORE_CHAIN_MAP = {
+            'whole foods': { storeTags: ['whole-foods'], brandTags: ['365-by-whole-foods-market', '365-everyday-value'] },
+            'trader joe': { storeTags: ['trader-joes'], brandTags: ['trader-joes'] },
+            'target': { storeTags: ['target'], brandTags: ['good-gather', 'market-pantry'] },
+            'walmart': { storeTags: ['walmart'], brandTags: ['great-value', 'marketside'] },
+            'costco': { storeTags: ['costco'], brandTags: ['kirkland-signature'] },
+            'aldi': { storeTags: ['aldi'], brandTags: ['simply-nature', 'aldi'] },
+            'stop & shop': { storeTags: ['stop-and-shop'], brandTags: ['natures-promise', 'stop-and-shop'] },
+            'stop and shop': { storeTags: ['stop-and-shop'], brandTags: ['natures-promise'] },
+            'shoprite': { storeTags: ['shoprite'], brandTags: ['wholesome-pantry', 'bowl-basket'] },
+            'wegmans': { storeTags: ['wegmans'], brandTags: ['wegmans'] },
+            'kroger': { storeTags: ['kroger'], brandTags: ['simple-truth', 'simple-truth-organic', 'kroger'] },
+            'publix': { storeTags: ['publix'], brandTags: ['greenwise', 'publix'] },
+            'sprouts': { storeTags: ['sprouts-farmers-market', 'sprouts'], brandTags: ['sprouts'] },
+            'lidl': { storeTags: ['lidl'], brandTags: ['lidl'] }
+        };
+
+        const STORE_CATEGORIES = [
+            { id: 'all', label: 'All', tag: '' },
+            { id: 'snacks', label: 'Snacks', tag: 'en:snacks' },
+            { id: 'beverages', label: 'Beverages', tag: 'en:beverages' },
+            { id: 'dairy', label: 'Dairy', tag: 'en:dairies' },
+            { id: 'breakfast', label: 'Breakfast', tag: 'en:breakfasts' },
+            { id: 'pantry', label: 'Pantry', tag: 'en:plant-based-foods-and-beverages' },
+            { id: 'frozen', label: 'Frozen', tag: 'en:frozen-foods' },
+            { id: 'produce', label: 'Produce', tag: 'en:fruits-and-vegetables-based-foods' }
+        ];
+
+        const STORE_FILTERS = [
+            { id: 'all', label: 'All Items' },
+            { id: 'organic', label: '🌿 Organic Only' },
+            { id: 'whole', label: 'Whole / Min. Processed' },
+            { id: 'clean', label: 'Clean Score 75+' },
+            { id: 'ultra', label: 'Ultra-Processed' }
+        ];
+
+        // Curated Offline Fallback Catalog (if Open Food Facts API is unreachable)
+        const OFFLINE_STORE_SAMPLES = [
+            {
+                code: '900001', product_name: 'Organic Baby Spinach', brands: 'Store Organic',
+                labels_tags: ['en:organic', 'en:usda-organic'], nova_group: 1, additives_n: 0, additives_tags: [],
+                ingredients_text: 'Organic baby spinach.', nutriments: { 'energy-kcal_serving': 20, sugars_serving: 0, sodium_serving: 0.06, fiber_serving: 2, proteins_serving: 2 }
+            },
+            {
+                code: '900002', product_name: 'Organic Plain Greek Yogurt', brands: 'Store Organic',
+                labels_tags: ['en:organic', 'en:usda-organic'], nova_group: 1, additives_n: 0, additives_tags: [],
+                ingredients_text: 'Cultured pasteurized organic milk.', allergens_tags: ['en:milk'],
+                nutriments: { 'energy-kcal_serving': 140, sugars_serving: 5, sodium_serving: 0.06, fiber_serving: 0, proteins_serving: 16 }
+            },
+            {
+                code: '900003', product_name: 'Organic Extra Virgin Olive Oil', brands: 'Store Organic',
+                labels_tags: ['en:organic', 'en:usda-organic'], nova_group: 2, additives_n: 0, additives_tags: [],
+                ingredients_text: 'Cold pressed organic extra virgin olive oil.',
+                nutriments: { 'energy-kcal_serving': 120, sugars_serving: 0, sodium_serving: 0, fiber_serving: 0, proteins_serving: 0 }
+            },
+            {
+                code: '900004', product_name: 'Organic Marinara Pasta Sauce', brands: 'Store Organic',
+                labels_tags: ['en:organic', 'en:usda-organic'], nova_group: 3, additives_n: 0, additives_tags: [],
+                ingredients_text: 'Organic diced tomatoes, organic olive oil, organic onions, sea salt, organic garlic, organic basil.',
+                nutriments: { 'energy-kcal_serving': 70, sugars_serving: 5, sodium_serving: 0.34, fiber_serving: 2, proteins_serving: 2 }
+            },
+            {
+                code: '900005', product_name: 'Classic Nacho Tortilla Chips', brands: 'Store Brand',
+                labels_tags: [], nova_group: 4, additives_n: 4, additives_tags: ['en:e621', 'en:e110', 'en:e102', 'en:e319'],
+                ingredients_text: 'Corn, soybean oil, maltodextrin, salt, cheddar cheese, monosodium glutamate, yellow 5, yellow 6, TBHQ.',
+                allergens_tags: ['en:milk'],
+                nutriments: { 'energy-kcal_serving': 150, sugars_serving: 1, sodium_serving: 0.21, fiber_serving: 1, proteins_serving: 2 }
+            }
+        ];
+
+        function renderStorePickerControls() {
+            document.getElementById('radius-pills').innerHTML = [3, 5, 10, 15].map(r => `
+                <button onclick="setNearbyRadius(${r})"
+                    class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${state.nearbyRadiusMiles === r ? 'bg-emerald-500 text-slate-950 border-emerald-500' : 'bg-slate-900 text-slate-400 border-slate-700'}">
+                    ${r} mi
+                </button>
+            `).join('');
+
+            document.getElementById('popular-store-chips').innerHTML = POPULAR_STORES.map(name => `
+                <button onclick="openStoreBrowser('${name.replace(/'/g, "\\'")}', 'Popular Grocery Chain')"
+                    class="px-3 py-1.5 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-xs font-semibold text-slate-200 whitespace-nowrap active:scale-95 transition">
+                    ${escapeHTML(name)}
+                </button>
+            `).join('');
+        }
+
+        function setNearbyRadius(miles) {
+            state.nearbyRadiusMiles = miles;
+            renderStorePickerControls();
+        }
+
+        function setNearbyStatus(msg, isError = false) {
+            const el = document.getElementById('nearby-status');
+            el.classList.remove('hidden');
+            el.textContent = msg;
+            el.className = 'rounded-xl px-3 py-2 text-xs font-medium border ' +
+                (isError ? 'bg-rose-500/10 border-rose-500/30 text-rose-200' : 'bg-slate-900/80 border-slate-800 text-emerald-300');
+        }
+
+        function haversineMiles(lat1, lon1, lat2, lon2) {
+            const R = 3958.8;
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+
+        function findStoresUsingGPS() {
+            if (!navigator.geolocation) {
+                setNearbyStatus('Geolocation is not supported by your browser. Enter a City or ZIP instead.', true);
+                return;
+            }
+            setNearbyStatus('Getting your GPS location...');
+            navigator.geolocation.getCurrentPosition(
+                async (pos) => {
+                    const { latitude, longitude } = pos.coords;
+                    let areaName = 'your location';
+                    try {
+                        const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`);
+                        if (r.ok) {
+                            const data = await r.json();
+                            const addr = data.address || {};
+                            areaName = addr.city || addr.town || addr.village || addr.county || 'your area';
+                        }
+                    } catch (e) {}
+                    await queryNearbyStoresOverpass(latitude, longitude, areaName);
+                },
+                () => {
+                    setNearbyStatus('Location permission denied. Enter your City, State, or ZIP above.', true);
+                },
+                { enableHighAccuracy: false, timeout: 10000 }
+            );
+        }
+
+        async function searchStoresByLocationText() {
+            const q = document.getElementById('location-query-input').value.trim();
+            if (!q) {
+                showToast('Enter a City, State, or ZIP code', 'amber');
+                return;
+            }
+            setNearbyStatus(`Finding coordinates for "${q}"...`);
+            try {
+                const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`);
+                if (!res.ok) throw new Error('Geocode failed');
+                const data = await res.json();
+                if (!data || !data.length) {
+                    setNearbyStatus(`Could not find location "${q}". Try a nearby city or 5-digit ZIP.`, true);
+                    return;
+                }
+                const lat = parseFloat(data[0].lat);
+                const lon = parseFloat(data[0].lon);
+                const label = (data[0].display_name || q).split(',').slice(0, 2).join(',');
+                await queryNearbyStoresOverpass(lat, lon, label);
+            } catch (e) {
+                setNearbyStatus('Location lookup failed. Try entering a store name directly below.', true);
+            }
+        }
+
+        async function queryNearbyStoresOverpass(lat, lon, areaLabel) {
+            const radiusMeters = Math.round(state.nearbyRadiusMiles * 1609.34);
+            setNearbyStatus(`Searching grocery stores within ${state.nearbyRadiusMiles} mi of ${areaLabel}...`);
+            document.getElementById('nearby-stores-list').innerHTML = '';
+
+            const query = `[out:json][timeout:12];(node["shop"~"supermarket|grocery|organic|health_food|greengrocer"](around:${radiusMeters},${lat},${lon});way["shop"~"supermarket|grocery|organic|health_food|greengrocer"](around:${radiusMeters},${lat},${lon}););out center 40;`;
+            const endpoints = [
+                'https://overpass-api.de/api/interpreter',
+                'https://overpass.kumi.systems/api/interpreter'
+            ];
+
+            let data = null;
+            for (const url of endpoints) {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 11000);
+                try {
+                    const res = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: 'data=' + encodeURIComponent(query),
+                        signal: controller.signal
+                    });
+                    clearTimeout(timer);
+                    if (res.ok) {
+                        data = await res.json();
+                        break;
+                    }
+                } catch (e) {
+                    clearTimeout(timer);
+                }
+            }
+
+            if (!data || !Array.isArray(data.elements) || data.elements.length === 0) {
+                setNearbyStatus(`No nearby stores returned for ${areaLabel} (or map server busy). Pick a Popular Store or enter a store directly below.`, true);
+                return;
+            }
+
+            // Parse, compute Haversine distance, deduplicate by name+rounded coords
+            const seen = new Set();
+            const stores = [];
+            data.elements.forEach(el => {
+                const tags = el.tags || {};
+                const name = tags.name || tags.brand;
+                if (!name) return;
+                const sLat = el.lat ?? (el.center && el.center.lat);
+                const sLon = el.lon ?? (el.center && el.center.lon);
+                if (sLat == null || sLon == null) return;
+
+                const dedupKey = `${name.toLowerCase()}_${sLat.toFixed(3)}_${sLon.toFixed(3)}`;
+                if (seen.has(dedupKey)) return;
+                seen.add(dedupKey);
+
+                const dist = haversineMiles(lat, lon, sLat, sLon);
+                const addrParts = [tags['addr:housenumber'], tags['addr:street']].filter(Boolean).join(' ');
+                const cityPart = tags['addr:city'] || '';
+                const address = [addrParts, cityPart].filter(Boolean).join(', ');
+
+                const shopType = String(tags.shop || '').toLowerCase();
+                let typeLabel = 'Grocery';
+                if (shopType === 'organic' || shopType === 'health_food' || /whole foods|sprouts|organic|natural/i.test(name)) {
+                    typeLabel = 'Organic Market';
+                } else if (shopType === 'supermarket') {
+                    typeLabel = 'Supermarket';
+                }
+
+                stores.push({ name, address, dist, typeLabel });
+            });
+
+            stores.sort((a, b) => a.dist - b.dist);
+            state.nearbyStores = stores.slice(0, 20);
+
+            if (!state.nearbyStores.length) {
+                setNearbyStatus(`No named grocery stores found within ${state.nearbyRadiusMiles} mi. Try increasing the radius or pick a Popular Store below.`, true);
+                return;
+            }
+
+            setNearbyStatus(`Found ${state.nearbyStores.length} stores near ${areaLabel}`);
+            renderNearbyStores();
+        }
+
+        function renderNearbyStores() {
+            const list = document.getElementById('nearby-stores-list');
+            list.innerHTML = state.nearbyStores.map((s, idx) => {
+                const typeClass = s.typeLabel === 'Organic Market'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : 'bg-slate-800 text-slate-300 border-slate-700';
+                const sub = [s.dist.toFixed(1) + ' mi away', s.address].filter(Boolean).join(' • ');
+                return `
+                    <div class="bg-slate-900/75 rounded-xl border border-slate-800 p-3 flex items-center justify-between gap-2.5">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                <span class="text-sm font-bold text-white truncate">${escapeHTML(s.name)}</span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${typeClass}">${escapeHTML(s.typeLabel)}</span>
+                            </div>
+                            <div class="text-[11px] text-slate-400 truncate mt-0.5">${escapeHTML(sub)}</div>
+                        </div>
+                        <button onclick="openNearbyStoreByIndex(${idx})" class="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-bold whitespace-nowrap active:scale-95 transition">
+                            Browse Items
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function openNearbyStoreByIndex(idx) {
+            const s = state.nearbyStores[idx];
+            if (!s) return;
+            const sub = [s.dist.toFixed(1) + ' mi away', s.address].filter(Boolean).join(' • ');
+            openStoreBrowser(s.name, sub);
+        }
+
+        function openDirectStore() {
+            const val = document.getElementById('direct-store-input').value.trim();
+            if (!val) {
+                showToast('Enter a store name', 'amber');
+                return;
+            }
+            openStoreBrowser(val, 'Direct Store Lookup');
+        }
+
+        function resolveStoreMapping(storeName) {
+            const lower = storeName.toLowerCase();
+            for (const key of Object.keys(STORE_CHAIN_MAP)) {
+                if (lower.includes(key)) return STORE_CHAIN_MAP[key];
+            }
+            const slug = lower.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+            return { storeTags: [slug], brandTags: [slug] };
+        }
+
+        function openStoreBrowser(storeName, subtitle = '') {
+            state.activeStore = { name: storeName, subtitle, mapping: resolveStoreMapping(storeName) };
+            state.storeItemsRaw = [];
+            state.storeItemsAnalyzed = [];
+            state.storePage = 1;
+            state.storeFilter = 'all';
+            state.storeCategory = 'all';
+            state.storeQuery = '';
+            state.storeIsOfflineSample = false;
+
+            document.getElementById('store-picker-view').classList.add('hidden');
+            document.getElementById('store-browser-view').classList.remove('hidden');
+            document.getElementById('browser-store-name').textContent = storeName;
+            document.getElementById('browser-store-subtitle').textContent = subtitle || 'Grocery Store';
+            document.getElementById('store-item-search').value = '';
+            document.getElementById('store-browser-notice').classList.add('hidden');
+
+            renderStoreBrowserControls();
+            searchStoreItems(true);
+            refreshIcons();
+            window.scrollTo({ top: 0, behavior: 'instant' });
+        }
+
+        function closeStoreBrowser() {
+            document.getElementById('store-browser-view').classList.add('hidden');
+            document.getElementById('store-picker-view').classList.remove('hidden');
+        }
+
+        function renderStoreBrowserControls() {
+            document.getElementById('store-filter-pills').innerHTML = STORE_FILTERS.map(f => {
+                const active = state.storeFilter === f.id;
+                const cls = active
+                    ? (f.id === 'organic' ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-lg shadow-emerald-500/20' : 'bg-teal-500 text-slate-950 border-teal-400')
+                    : (f.id === 'organic' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40' : 'bg-slate-900 text-slate-300 border-slate-700');
+                return `<button onclick="setStoreFilter('${f.id}')" class="px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition ${cls}">${f.label}</button>`;
+            }).join('');
+
+            document.getElementById('store-category-chips').innerHTML = STORE_CATEGORIES.map(c => {
+                const active = state.storeCategory === c.id;
+                return `<button onclick="setStoreCategory('${c.id}')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap border transition ${active ? 'bg-slate-200 text-slate-950 border-slate-200' : 'bg-slate-900/70 text-slate-400 border-slate-800'}">${c.label}</button>`;
+            }).join('');
+        }
+
+        function setStoreFilter(id) {
+            const needsRefetch = (state.storeFilter === 'organic') !== (id === 'organic');
+            state.storeFilter = id;
+            renderStoreBrowserControls();
+            if (needsRefetch) searchStoreItems(true);
+            else renderStoreItemsList();
+        }
+
+        function setStoreCategory(id) {
+            state.storeCategory = id;
+            renderStoreBrowserControls();
+            searchStoreItems(true);
+        }
+
+        async function searchStoreItems(reset = true) {
+            if (!state.activeStore) return;
+            if (reset) {
+                state.storePage = 1;
+                state.storeItemsRaw = [];
+                state.storeItemsAnalyzed = [];
+            }
+
+            state.storeQuery = document.getElementById('store-item-search').value.trim();
+            const organicOnly = state.storeFilter === 'organic';
+            const catObj = STORE_CATEGORIES.find(c => c.id === state.storeCategory) || STORE_CATEGORIES[0];
+            const cacheKey = `${state.activeStore.name.toLowerCase()}|${state.storeQuery.toLowerCase()}|${organicOnly}|${catObj.id}|p${state.storePage}`;
+
+            const listEl = document.getElementById('store-items-list');
+            const noticeEl = document.getElementById('store-browser-notice');
+            if (reset) {
+                listEl.innerHTML = `<div class="bg-card rounded-2xl border border-slate-800 p-8 text-center text-xs text-slate-400">Loading items from ${escapeHTML(state.activeStore.name)}...</div>`;
+                noticeEl.classList.add('hidden');
+            }
+
+            // Check Store Cache
+            const storeCache = loadJSON(KEYS.STORE_CACHE, {});
+            if (storeCache[cacheKey]) {
+                applyFetchedStoreProducts(storeCache[cacheKey].products, storeCache[cacheKey].notice, false);
+                return;
+            }
+
+            const mapping = state.activeStore.mapping;
+            const buildUrl = (mode) => {
+                const params = new URLSearchParams({
+                    fields: OFF_FIELDS,
+                    page_size: '24',
+                    page: String(state.storePage),
+                    sort_by: 'unique_scans_n'
+                });
+                if (mode === 'store') {
+                    params.set('stores_tags', mapping.storeTags[0]);
+                } else if (mode === 'brand') {
+                    params.set('brands_tags', mapping.brandTags[0]);
+                } else {
+                    params.set('search_terms', [state.activeStore.name, state.storeQuery].filter(Boolean).join(' '));
+                }
+                if (mode !== 'search' && state.storeQuery) {
+                    params.set('search_terms', state.storeQuery);
+                }
+                if (organicOnly) params.set('labels_tags', 'en:organic');
+                if (catObj.tag) params.set('categories_tags', catObj.tag);
+                return `https://world.openfoodfacts.org/api/v2/search?${params.toString()}`;
+            };
+
+            const tryFetch = async (mode) => {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 9000);
+                try {
+                    const res = await fetch(buildUrl(mode), { signal: controller.signal });
+                    clearTimeout(timer);
+                    if (!res.ok) return null;
+                    const data = await res.json();
+                    return Array.isArray(data.products) ? data.products : [];
+                } catch (e) {
+                    clearTimeout(timer);
+                    return null;
+                }
+            };
+
+            let products = await tryFetch('store');
+            let notice = '';
+
+            if (products !== null && products.length < 3) {
+                const brandProds = await tryFetch('brand');
+                if (brandProds && brandProds.length > products.length) {
+                    products = brandProds;
+                    notice = `Showing ${state.activeStore.name} store-brand matches from Open Food Facts.`;
+                }
+            }
+            if (products !== null && products.length === 0) {
+                const searchProds = await tryFetch('search');
+                if (searchProds && searchProds.length > 0) {
+                    products = searchProds;
+                    notice = `Showing broader Open Food Facts matches for "${state.activeStore.name}".`;
+                }
+            }
+
+            if (products === null) {
+                // Offline fallback sample catalog
+                const samples = OFFLINE_STORE_SAMPLES.map(p => Object.assign({}, p, { brands: state.activeStore.name }));
+                applyFetchedStoreProducts(samples, 'Open Food Facts is temporarily unreachable — showing built-in offline sample catalog.', true);
+                return;
+            }
+
+            // Cache result (max 30 store queries)
+            storeCache[cacheKey] = { products, notice };
+            const keys = Object.keys(storeCache);
+            if (keys.length > 30) delete storeCache[keys[0]];
+            saveJSON(KEYS.STORE_CACHE, storeCache);
+            updateCacheCountUI();
+
+            applyFetchedStoreProducts(products, notice, false);
+        }
+
+        function applyFetchedStoreProducts(products, notice, isOfflineSample) {
+            state.storeIsOfflineSample = isOfflineSample;
+            const existingCodes = new Set(state.storeItemsRaw.map(p => p.code));
+            products.forEach(p => {
+                if (p && p.product_name && !existingCodes.has(p.code)) {
+                    existingCodes.add(p.code);
+                    state.storeItemsRaw.push(p);
+                }
+            });
+
+            state.storeItemsAnalyzed = state.storeItemsRaw.map(analyzeProduct);
+
+            const noticeEl = document.getElementById('store-browser-notice');
+            if (notice) {
+                noticeEl.textContent = notice;
+                noticeEl.classList.remove('hidden');
+            } else {
+                noticeEl.classList.add('hidden');
+            }
+
+            document.getElementById('store-load-more-wrap').classList.toggle('hidden', isOfflineSample || products.length < 20);
+            renderStoreItemsList();
+        }
+
+        function loadMoreStoreItems() {
+            state.storePage += 1;
+            searchStoreItems(false);
+        }
+
+        function renderStoreItemsList() {
+            const all = state.storeItemsAnalyzed;
+            const total = all.length;
+            const organicCount = all.filter(p => p.organicStatus === 'certified' || p.organicStatus === 'partial').length;
+            const orgPct = total ? Math.round((organicCount / total) * 100) : 0;
+            const avgScore = total ? Math.round(all.reduce((s, p) => s + p.score, 0) / total) : 0;
+
+            document.getElementById('store-sum-total').textContent = total;
+            document.getElementById('store-sum-organic').textContent = `${organicCount} (${orgPct}%)`;
+            document.getElementById('store-sum-score').textContent = total ? avgScore : '--';
+
+            const filtered = all.filter(p => {
+                if (state.storeFilter === 'organic') return p.organicStatus === 'certified' || p.organicStatus === 'partial';
+                if (state.storeFilter === 'whole') return p.novaTier === 'whole';
+                if (state.storeFilter === 'clean') return p.score >= 75;
+                if (state.storeFilter === 'ultra') return p.novaTier === 'ultra';
+                return true;
+            });
+
+            const listEl = document.getElementById('store-items-list');
+            if (!filtered.length) {
+                listEl.innerHTML = `
+                    <div class="bg-card/60 border border-dashed border-slate-800 rounded-2xl p-8 text-center space-y-1.5">
+                        <div class="text-sm font-bold text-slate-300">No matching items found</div>
+                        <p class="text-xs text-slate-500">Try clearing a filter or searching for a different item.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            const cartCodes = new Set(state.cart.map(i => i.code).filter(Boolean));
+            listEl.innerHTML = filtered.map(p => {
+                const sc = scoreColorClass(p.score);
+                const inCart = p.code && cartCodes.has(p.code);
+                const orgBadge = p.organicStatus === 'certified'
+                    ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">✓ Organic</span>`
+                    : p.organicStatus === 'partial'
+                    ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-500/15 text-teal-300 border border-teal-500/30">◐ Organic Ing.</span>`
+                    : `<span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-800 text-slate-400">Not Organic</span>`;
+
+                const novaShort = p.nova ? `NOVA ${p.nova}` : 'NOVA ?';
+                const novaCls = p.novaTier === 'whole' ? 'bg-emerald-500/15 text-emerald-300'
+                    : p.novaTier === 'processed' ? 'bg-amber-500/15 text-amber-300'
+                    : p.novaTier === 'ultra' ? 'bg-rose-500/15 text-rose-300' : 'bg-slate-800 text-slate-400';
+
+                const thumb = p.image
+                    ? `<img src="${escapeHTML(p.image)}" alt="" onerror="this.style.display='none'" class="w-12 h-12 rounded-xl object-cover bg-slate-900 border border-slate-800 flex-shrink-0">`
+                    : `<div class="w-12 h-12 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-500 flex-shrink-0"><i data-lucide="package" class="w-5 h-5"></i></div>`;
+
+                return `
+                    <div class="bg-card rounded-2xl border border-slate-800 p-3 flex items-center gap-3 active:bg-cardHover transition">
+                        <div class="flex items-center gap-3 min-w-0 flex-1 cursor-pointer" onclick="openStoreProductModal('${escapeHTML(p.code)}')">
+                            ${thumb}
+                            <div class="min-w-0 flex-1">
+                                <div class="text-[10px] text-slate-400 truncate">${escapeHTML(p.brand)}</div>
+                                <div class="text-sm font-bold text-white truncate">${escapeHTML(p.name)}</div>
+                                <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                                    ${orgBadge}
+                                    <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold ${novaCls}">${novaShort}</span>
+                                    <span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border ${sc.bg}">${p.score}</span>
+                                </div>
+                            </div>
+                        </div>
+                        <button onclick="quickAddStoreItem('${escapeHTML(p.code)}')"
+                            class="px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap active:scale-95 transition flex-shrink-0 ${inCart ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-emerald-500 text-slate-950'}">
+                            ${inCart ? '✓ In Cart' : '+ Cart'}
+                        </button>
+                    </div>
+                `;
+            }).join('');
+            refreshIcons();
+        }
+
+        function openStoreProductModal(code) {
+            const p = state.storeItemsAnalyzed.find(item => item.code === code);
+            if (!p) return;
+            addToHistory(p);
+            openProductDetailModal(p, state.activeStore ? state.activeStore.name : '');
+        }
+
+        function quickAddStoreItem(code) {
+            const p = state.storeItemsAnalyzed.find(item => item.code === code);
+            if (!p) return;
+            addItemToCart(p, state.activeStore ? state.activeStore.name : '');
+            renderStoreItemsList();
+        }
+
+        /* ============================================================================
+           PRODUCT DETAIL BOTTOM-SHEET MODAL
+           ============================================================================ */
+        function openProductDetailModal(product, storeName = '') {
+            state.modalProduct = product;
+            state.modalStoreName = storeName;
+            document.getElementById('product-detail-modal-body').innerHTML = buildProductCardHTML(product, 'modal', storeName);
+            document.getElementById('product-detail-modal').classList.remove('hidden');
+            refreshIcons();
+        }
+
+        function closeProductDetailModal() {
+            document.getElementById('product-detail-modal').classList.add('hidden');
+        }
+
+        function addModalProductToCart() {
+            if (!state.modalProduct) return;
+            addItemToCart(state.modalProduct, state.modalStoreName);
+            closeProductDetailModal();
+            if (state.activeTab === 'stores' && state.activeStore) renderStoreItemsList();
+        }
+
+        /* ============================================================================
+           CART TAB & PURITY METER
+           ============================================================================ */
+        function addCurrentToCart() {
+            if (!state.currentProduct) return;
+            addItemToCart(state.currentProduct, '');
+        }
+
+        function addItemToCart(p, storeName = '') {
+            const existing = state.cart.find(i => i.code && i.code === p.code);
+            if (existing) {
+                existing.qty += 1;
+                if (storeName && !existing.storeName) existing.storeName = storeName;
+            } else {
+                state.cart.unshift({
+                    id: 'item_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                    code: p.code || '',
+                    name: p.name,
+                    brand: p.brand || '',
+                    storeName: storeName || '',
+                    organicStatus: p.organicStatus,
+                    novaTier: p.novaTier,
+                    novaLabel: p.novaLabel,
+                    score: p.score,
+                    additivesCount: p.additivesCount || 0,
+                    qty: p.qty || 1,
+                    checked: false
+                });
+            }
+            saveJSON(KEYS.CART, state.cart);
+            updateCartBadges();
+            showToast(`Added "${p.name}" to Cart`);
+        }
+
+        function updateCartQty(id, delta) {
+            const item = state.cart.find(i => i.id === id);
+            if (!item) return;
+            item.qty += delta;
+            if (item.qty <= 0) state.cart = state.cart.filter(i => i.id !== id);
+            saveJSON(KEYS.CART, state.cart);
+            renderCart();
+        }
+
+        function toggleCartChecked(id) {
+            const item = state.cart.find(i => i.id === id);
+            if (!item) return;
+            item.checked = !item.checked;
+            saveJSON(KEYS.CART, state.cart);
+            renderCart();
+        }
+
+        function removeCartItem(id) {
+            state.cart = state.cart.filter(i => i.id !== id);
+            saveJSON(KEYS.CART, state.cart);
+            renderCart();
+        }
+
+        function clearCheckedCartItems() {
+            const before = state.cart.length;
+            state.cart = state.cart.filter(i => !i.checked);
+            if (state.cart.length === before) {
+                showToast('No checked items to clear', 'amber');
+                return;
+            }
+            saveJSON(KEYS.CART, state.cart);
+            renderCart();
+            showToast('Cleared checked items');
+        }
+
+        function finishShoppingTrip() {
+            if (!state.cart.length) return;
+            const stats = computeCartStats();
+            state.trips.unshift({
+                date: new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+                items: stats.totalQty,
+                organicPct: stats.organicPct,
+                score: stats.avgScore
+            });
+            if (state.trips.length > 15) state.trips = state.trips.slice(0, 15);
+            state.cart = [];
+            saveJSON(KEYS.TRIPS, state.trips);
+            saveJSON(KEYS.CART, state.cart);
+            renderCart();
+            showToast('Shopping trip saved!');
+        }
+
+        function computeCartStats() {
+            let totalQty = 0, scoreSum = 0, organicQty = 0, wholeQty = 0, procQty = 0, ultraQty = 0, additives = 0;
+            state.cart.forEach(item => {
+                const q = item.qty || 1;
+                totalQty += q;
+                scoreSum += (item.score || 70) * q;
+                if (item.organicStatus === 'certified' || item.organicStatus === 'partial') organicQty += q;
+                if (item.novaTier === 'whole') wholeQty += q;
+                else if (item.novaTier === 'processed') procQty += q;
+                else if (item.novaTier === 'ultra') ultraQty += q;
+                additives += (item.additivesCount || 0) * q;
+            });
+            return {
+                totalQty,
+                avgScore: totalQty ? Math.round(scoreSum / totalQty) : 0,
+                organicPct: totalQty ? Math.round((organicQty / totalQty) * 100) : 0,
+                wholePct: totalQty ? Math.round((wholeQty / totalQty) * 100) : 0,
+                procPct: totalQty ? Math.round((procQty / totalQty) * 100) : 0,
+                ultraPct: totalQty ? Math.round((ultraQty / totalQty) * 100) : 0,
+                additives
+            };
+        }
+
+        function updateCartBadges() {
+            const total = state.cart.reduce((acc, i) => acc + (i.qty || 1), 0);
+            document.getElementById('header-cart-count').textContent = total;
+            const badge = document.getElementById('nav-cart-badge');
+            badge.textContent = total;
+            badge.classList.toggle('hidden', total === 0);
+        }
+
+        function renderCart() {
+            updateCartBadges();
+            const stats = computeCartStats();
+            const ring = document.getElementById('cart-score-ring');
+            const circ = 2 * Math.PI * 42;
+            ring.style.strokeDashoffset = stats.totalQty ? circ - (stats.avgScore / 100) * circ : circ;
+            ring.style.stroke = stats.totalQty ? scoreColorClass(stats.avgScore).stroke : '#334155';
+
+            document.getElementById('cart-score-val').textContent = stats.totalQty ? stats.avgScore : '--';
+            document.getElementById('cart-subtitle').textContent = stats.totalQty
+                ? `${stats.totalQty} item${stats.totalQty === 1 ? '' : 's'} in your cart`
+                : 'Add items to analyze your grocery haul';
+            document.getElementById('cart-organic-pct').textContent = `${stats.organicPct}%`;
+            document.getElementById('cart-additives-total').textContent = stats.additives;
+
+            document.getElementById('bar-whole-pct').textContent = `${stats.wholePct}%`;
+            document.getElementById('bar-proc-pct').textContent = `${stats.procPct}%`;
+            document.getElementById('bar-ultra-pct').textContent = `${stats.ultraPct}%`;
+            document.getElementById('bar-whole').style.width = `${stats.wholePct}%`;
+            document.getElementById('bar-proc').style.width = `${stats.procPct}%`;
+            document.getElementById('bar-ultra').style.width = `${stats.ultraPct}%`;
+
+            const listEl = document.getElementById('cart-items-list');
+            const actionsBar = document.getElementById('cart-actions-bar');
+
+            if (!state.cart.length) {
+                actionsBar.classList.add('hidden');
+                listEl.innerHTML = `
+                    <div class="bg-card/50 border border-dashed border-slate-800 rounded-2xl p-8 text-center space-y-2">
+                        <div class="text-sm font-bold text-slate-300">Your cart is empty</div>
+                        <p class="text-xs text-slate-500">Scan a barcode, browse a store, or tap "+ Custom Item".</p>
+                    </div>
+                `;
+            } else {
+                actionsBar.classList.remove('hidden');
+                listEl.innerHTML = state.cart.map(item => {
+                    const orgMini = item.organicStatus === 'certified' || item.organicStatus === 'partial'
+                        ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-300">Organic</span>` : '';
+                    const storeMini = item.storeName
+                        ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-500/15 text-sky-300">${escapeHTML(item.storeName)}</span>` : '';
+                    const novaColor = item.novaTier === 'whole' ? 'bg-emerald-500/15 text-emerald-300'
+                        : item.novaTier === 'processed' ? 'bg-amber-500/15 text-amber-300'
+                        : item.novaTier === 'ultra' ? 'bg-rose-500/15 text-rose-300' : 'bg-slate-800 text-slate-400';
+
+                    return `
+                        <div class="bg-card rounded-2xl border border-slate-800 p-3 flex items-center gap-3 ${item.checked ? 'opacity-60' : ''}">
+                            <input type="checkbox" ${item.checked ? 'checked' : ''} onchange="toggleCartChecked('${item.id}')"
+                                class="w-5 h-5 rounded accent-emerald-500 flex-shrink-0 cursor-pointer">
+                            <div class="min-w-0 flex-1">
+                                <div class="text-sm font-bold text-white truncate ${item.checked ? 'line-through' : ''}">${escapeHTML(item.name)}</div>
+                                <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                                    ${orgMini}
+                                    ${storeMini}
+                                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${novaColor}">${escapeHTML(item.novaLabel)}</span>
+                                    <span class="text-[10px] font-bold text-slate-400">Score ${item.score}</span>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-1">
+                                <button onclick="updateCartQty('${item.id}', -1)" class="w-7 h-7 rounded-lg bg-slate-800 text-slate-200 font-bold text-sm active:scale-90">−</button>
+                                <span class="w-5 text-center text-xs font-bold text-white">${item.qty}</span>
+                                <button onclick="updateCartQty('${item.id}', 1)" class="w-7 h-7 rounded-lg bg-slate-800 text-slate-200 font-bold text-sm active:scale-90">+</button>
+                            </div>
+                            <button onclick="removeCartItem('${item.id}')" class="text-slate-500 hover:text-rose-400 p-1 text-base">&times;</button>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            const tripsSec = document.getElementById('past-trips-section');
+            if (state.trips.length) {
+                tripsSec.classList.remove('hidden');
+                document.getElementById('past-trips-count').textContent = state.trips.length;
+                document.getElementById('past-trips-list').innerHTML = state.trips.map(t => `
+                    <div class="flex items-center justify-between bg-slate-900/70 rounded-xl px-3 py-2 border border-slate-800/80 text-xs">
+                        <div>
+                            <div class="font-bold text-slate-200">${escapeHTML(t.date)}</div>
+                            <div class="text-[11px] text-slate-400">${t.items} items • ${t.organicPct}% Organic</div>
+                        </div>
+                        <span class="px-2.5 py-1 rounded-lg font-extrabold ${scoreColorClass(t.score).text} bg-slate-800">Score ${t.score}</span>
+                    </div>
+                `).join('');
+            } else {
+                tripsSec.classList.add('hidden');
+            }
+        }
+
+        function openCustomItemModal() {
+            document.getElementById('custom-item-modal').classList.remove('hidden');
+            document.getElementById('custom-item-name').focus();
+        }
+        function closeCustomItemModal() {
+            document.getElementById('custom-item-modal').classList.add('hidden');
+            document.getElementById('custom-item-name').value = '';
+        }
+        function submitCustomItem() {
+            const name = document.getElementById('custom-item-name').value.trim();
+            if (!name) { showToast('Enter an item name', 'amber'); return; }
+            const nova = Number(document.getElementById('custom-item-nova').value) || 1;
+            const qty = Math.max(1, Number(document.getElementById('custom-item-qty').value) || 1);
+            const isOrganic = document.getElementById('custom-item-organic').checked;
+            const novaTier = nova <= 2 ? 'whole' : nova === 3 ? 'processed' : 'ultra';
+            const novaLabels = { 1: 'NOVA 1 • Whole Food', 2: 'NOVA 2 • Culinary', 3: 'NOVA 3 • Processed', 4: 'NOVA 4 • Ultra-Processed' };
+            const baseScore = nova === 1 ? 92 : nova === 2 ? 86 : nova === 3 ? 68 : 40;
+
+            addItemToCart({
+                code: '', name, brand: 'Custom Item',
+                organicStatus: isOrganic ? 'certified' : 'none',
+                novaTier, novaLabel: novaLabels[nova],
+                score: Math.min(100, baseScore + (isOrganic ? 8 : 0)),
+                additivesCount: 0, qty
+            });
+            closeCustomItemModal();
+            renderCart();
+        }
+
+        /* ============================================================================
+           HISTORY TAB & SAFE / AVOID LISTS
+           ============================================================================ */
+        function addToHistory(p) {
+            state.history = state.history.filter(h => h.code !== p.code);
+            state.history.unshift({
+                code: p.code, name: p.name, brand: p.brand,
+                organicStatus: p.organicStatus, novaTier: p.novaTier, novaLabel: p.novaLabel,
+                score: p.score, additivesCount: p.additivesCount, raw: p.raw,
+                scannedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            });
+            if (state.history.length > 100) state.history = state.history.slice(0, 100);
+            saveJSON(KEYS.HISTORY, state.history);
+        }
+
+        function toggleSafeAvoid(code, listType) {
+            if (!code) return;
+            if (listType === 'safe') {
+                if (state.safeList.includes(code)) {
+                    state.safeList = state.safeList.filter(c => c !== code);
+                    showToast('Removed from Safe List');
+                } else {
+                    state.safeList.push(code);
+                    state.avoidList = state.avoidList.filter(c => c !== code);
+                    showToast('Saved to Safe List ♥');
+                }
+            } else {
+                if (state.avoidList.includes(code)) {
+                    state.avoidList = state.avoidList.filter(c => c !== code);
+                    showToast('Removed from Avoid List');
+                } else {
+                    state.avoidList.push(code);
+                    state.safeList = state.safeList.filter(c => c !== code);
+                    showToast('Added to Avoid List ⊘', 'rose');
+                }
+            }
+            saveJSON(KEYS.SAFE, state.safeList);
+            saveJSON(KEYS.AVOID, state.avoidList);
+            if (state.currentProduct && state.currentProduct.code === code) renderProductResult(state.currentProduct);
+            if (state.modalProduct && state.modalProduct.code === code) {
+                document.getElementById('product-detail-modal-body').innerHTML = buildProductCardHTML(state.modalProduct, 'modal', state.modalStoreName);
+                refreshIcons();
+            }
+            if (state.activeTab === 'history') renderHistory();
+        }
+
+        const HISTORY_FILTERS = [
+            { id: 'all', label: 'All' },
+            { id: 'organic', label: 'Organic' },
+            { id: 'whole', label: 'Whole Food' },
+            { id: 'ultra', label: 'Ultra-Processed' },
+            { id: 'safe', label: 'Safe List ♥' },
+            { id: 'avoid', label: 'Avoid List ⊘' }
+        ];
+
+        function setHistoryFilter(id) { state.historyFilter = id; renderHistory(); }
+
+        function renderHistory() {
+            document.getElementById('history-filters').innerHTML = HISTORY_FILTERS.map(f => `
+                <button onclick="setHistoryFilter('${f.id}')"
+                    class="px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition ${state.historyFilter === f.id ? 'bg-emerald-500 text-slate-950 border-emerald-500' : 'bg-card text-slate-300 border-slate-800'}">
+                    ${f.label}
+                </button>
+            `).join('');
+
+            const q = (document.getElementById('history-search').value || '').toLowerCase().trim();
+            const filtered = state.history.filter(item => {
+                if (q && !item.name.toLowerCase().includes(q) && !item.brand.toLowerCase().includes(q)) return false;
+                if (state.historyFilter === 'organic') return item.organicStatus === 'certified' || item.organicStatus === 'partial';
+                if (state.historyFilter === 'whole') return item.novaTier === 'whole';
+                if (state.historyFilter === 'ultra') return item.novaTier === 'ultra';
+                if (state.historyFilter === 'safe') return state.safeList.includes(item.code);
+                if (state.historyFilter === 'avoid') return state.avoidList.includes(item.code);
+                return true;
+            });
+
+            const listEl = document.getElementById('history-list');
+            if (!filtered.length) {
+                listEl.innerHTML = `<div class="bg-card/50 border border-dashed border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-500">No items match this filter yet.</div>`;
+                return;
+            }
+
+            listEl.innerHTML = filtered.map((item, idx) => {
+                const sc = scoreColorClass(item.score);
+                const isSafe = state.safeList.includes(item.code);
+                const isAvoid = state.avoidList.includes(item.code);
+                return `
+                    <div class="bg-card rounded-2xl border border-slate-800 p-3.5 space-y-2.5">
+                        <div class="flex items-start justify-between gap-3 cursor-pointer" onclick="openHistoryModal('${escapeHTML(item.code)}')">
+                            <div class="min-w-0 flex-1">
+                                <div class="text-[11px] text-slate-400 truncate">${escapeHTML(item.brand)} • ${escapeHTML(item.scannedAt)}</div>
+                                <div class="text-sm font-bold text-white truncate">${escapeHTML(item.name)}</div>
+                                <div class="flex flex-wrap gap-1.5 mt-1.5">
+                                    ${item.organicStatus === 'certified' ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300">Organic</span>' : ''}
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-slate-300">${escapeHTML(item.novaLabel)}</span>
+                                </div>
+                            </div>
+                            <div class="px-2.5 py-1 rounded-xl bg-slate-900 border border-slate-800 text-center">
+                                <div class="text-sm font-extrabold ${sc.text}">${item.score}</div>
+                                <div class="text-[9px] text-slate-500 uppercase">Score</div>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-2 pt-1 border-t border-slate-800/80">
+                            <button onclick="quickAddHistoryToCart('${escapeHTML(item.code)}')" class="flex-1 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-300 text-xs font-bold">+ Cart</button>
+                            <button onclick="toggleSafeAvoid('${escapeHTML(item.code)}', 'safe')" class="px-3 py-1.5 rounded-lg text-xs font-bold ${isSafe ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}">♥</button>
+                            <button onclick="toggleSafeAvoid('${escapeHTML(item.code)}', 'avoid')" class="px-3 py-1.5 rounded-lg text-xs font-bold ${isAvoid ? 'bg-rose-500/20 text-rose-300' : 'bg-slate-800 text-slate-400'}">⊘</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function openHistoryModal(code) {
+            const item = state.history.find(h => h.code === code);
+            if (!item) return;
+            if (item.raw) openProductDetailModal(analyzeProduct(item.raw));
+            else { switchTab('scan'); lookupBarcode(code); }
+        }
+
+        function quickAddHistoryToCart(code) {
+            const item = state.history.find(h => h.code === code);
+            if (item) addItemToCart(item);
+        }
+
+        /* ============================================================================
+           PREFS TAB, CACHE & RESET
+           ============================================================================ */
+        const PREF_ITEMS = [
+            { key: 'flagHFCS', title: 'High Fructose Corn Syrup', desc: 'Flag HFCS and refined corn syrup solids.' },
+            { key: 'flagSweeteners', title: 'Artificial Sweeteners', desc: 'Flag Sucralose, Aspartame, Acesulfame K, Saccharin.' },
+            { key: 'flagDyes', title: 'Synthetic Dyes', desc: 'Flag Red 40, Yellow 5, Yellow 6, Blue 1, FD&C colors.' },
+            { key: 'flagSeedOils', title: 'Refined Seed Oils', desc: 'Flag Canola, Soybean, Corn, Cottonseed, Safflower oils.' },
+            { key: 'flagPreservatives', title: 'Preservatives (BHT/BHA/TBHQ)', desc: 'Flag BHT, BHA, TBHQ, Sodium Nitrite, Potassium Sorbate, MSG.' },
+            { key: 'flagGums', title: 'Carrageenan & Gums', desc: 'Flag Carrageenan, Xanthan, Guar, and Gellan gums.' },
+            { key: 'flagNaturalFlavors', title: 'Natural Flavors', desc: 'Flag unspecified natural flavorings.' },
+            { key: 'flagPalmOil', title: 'Palm Oil', desc: 'Flag palm oil and palm kernel oil.' }
+        ];
+
+        const ALLERGEN_OPTIONS = [
+            { id: 'dairy', label: 'Milk / Dairy' },
+            { id: 'soy', label: 'Soy' },
+            { id: 'gluten', label: 'Wheat / Gluten' },
+            { id: 'peanuts', label: 'Peanuts' },
+            { id: 'treenuts', label: 'Tree Nuts' },
+            { id: 'eggs', label: 'Eggs' },
+            { id: 'sesame', label: 'Sesame' }
+        ];
+
+        function togglePref(key) {
+            state.prefs[key] = !state.prefs[key];
+            saveJSON(KEYS.PREFS, state.prefs);
+            renderPrefs();
+            reanalyzeOpenViews();
+            showToast('Preferences updated');
+        }
+
+        function toggleAllergen(id) {
+            const list = state.prefs.allergens || [];
+            state.prefs.allergens = list.includes(id) ? list.filter(a => a !== id) : [...list, id];
+            saveJSON(KEYS.PREFS, state.prefs);
+            renderPrefs();
+            reanalyzeOpenViews();
+        }
+
+        function reanalyzeOpenViews() {
+            if (state.currentProduct && state.currentProduct.raw) {
+                state.currentProduct = analyzeProduct(state.currentProduct.raw);
+                renderProductResult(state.currentProduct);
+            }
+            if (state.storeItemsRaw.length) {
+                state.storeItemsAnalyzed = state.storeItemsRaw.map(analyzeProduct);
+            }
+        }
+
+        function renderPrefs() {
+            document.getElementById('prefs-toggles-list').innerHTML = PREF_ITEMS.map(p => {
+                const on = !!state.prefs[p.key];
+                return `
+                    <div class="py-3 flex items-center justify-between gap-3">
+                        <div>
+                            <div class="text-sm font-semibold text-white">${p.title}</div>
+                            <div class="text-xs text-slate-400">${p.desc}</div>
+                        </div>
+                        <button onclick="togglePref('${p.key}')" class="w-11 h-6 rounded-full p-0.5 flex-shrink-0 toggle-track ${on ? 'bg-emerald-500' : 'bg-slate-700'}">
+                            <div class="w-5 h-5 rounded-full bg-white shadow toggle-thumb ${on ? 'translate-x-5' : 'translate-x-0'}"></div>
+                        </button>
+                    </div>
+                `;
+            }).join('');
+
+            const activeAllergens = state.prefs.allergens || [];
+            document.getElementById('allergen-pills').innerHTML = ALLERGEN_OPTIONS.map(a => {
+                const on = activeAllergens.includes(a.id);
+                return `<button onclick="toggleAllergen('${a.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition ${on ? 'bg-rose-500/20 border-rose-500 text-rose-300' : 'bg-slate-900 border-slate-700 text-slate-400'}">${on ? '✓ ' : '+ '}${a.label}</button>`;
+            }).join('');
+
+            updateCacheCountUI();
+        }
+
+        function updateCacheCountUI() {
+            const pCount = Object.keys(loadJSON(KEYS.PRODUCT_CACHE, {})).length;
+            const sCount = Object.keys(loadJSON(KEYS.STORE_CACHE, {})).length;
+            const el1 = document.getElementById('cache-count-label');
+            const el2 = document.getElementById('store-cache-count-label');
+            if (el1) el1.textContent = pCount;
+            if (el2) el2.textContent = sCount;
+        }
+
+        function clearAllCaches() {
+            localStorage.removeItem(KEYS.PRODUCT_CACHE);
+            localStorage.removeItem(KEYS.STORE_CACHE);
+            updateCacheCountUI();
+            showToast('Product & Store caches cleared');
+        }
+
+        function openResetModal() { document.getElementById('reset-modal').classList.remove('hidden'); }
+        function closeResetModal() { document.getElementById('reset-modal').classList.add('hidden'); }
+        function confirmResetAllData() {
+            Object.values(KEYS).forEach(k => localStorage.removeItem(k));
+            state.cart = []; state.history = []; state.safeList = []; state.avoidList = []; state.trips = [];
+            state.prefs = Object.assign({}, DEFAULT_PREFS);
+            state.currentProduct = null;
+            document.getElementById('product-result-card').classList.add('hidden');
+            closeResetModal();
+            updateCartBadges();
+            renderPrefs();
+            showToast('All PureCart data reset', 'rose');
+        }
+
+        /* ============================================================================
+           DEMO BARCODES & INITIALIZATION
+           ============================================================================ */
+        function renderDemoBarcodes() {
+            const demos = [
+                { code: '0039978001511', name: 'Certified Organic Rolled Oats', tag: 'Organic • NOVA 1', cls: 'bg-emerald-500/15 text-emerald-300' },
+                { code: '0052159011220', name: 'Organic Plain Greek Yogurt', tag: 'Organic • NOVA 1', cls: 'bg-emerald-500/15 text-emerald-300' },
+                { code: '0099482435912', name: 'Organic Extra Virgin Olive Oil', tag: 'Organic • NOVA 2', cls: 'bg-emerald-500/15 text-emerald-300' },
+                { code: '0049000028904', name: 'Conventional Cola Soda', tag: 'Ultra-Processed • NOVA 4', cls: 'bg-rose-500/15 text-rose-300' },
+                { code: '0024100440702', name: 'Ultra-Processed Cheese Crackers', tag: 'Ultra-Processed • NOVA 4', cls: 'bg-rose-500/15 text-rose-300' }
+            ];
+            document.getElementById('demo-barcodes-list').innerHTML = demos.map(d => `
+                <button onclick="lookupBarcode('${d.code}')"
+                    class="w-full text-left px-3.5 py-2.5 rounded-xl bg-slate-900/75 hover:bg-slate-800 border border-slate-800 flex items-center justify-between gap-2 active:scale-[0.99] transition">
+                    <div class="min-w-0">
+                        <div class="text-xs font-bold text-slate-100 truncate">${d.name}</div>
+                        <div class="text-[10px] font-mono text-slate-500">${d.code}</div>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${d.cls}">${d.tag}</span>
+                </button>
+            `).join('');
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            renderDemoBarcodes();
+            renderStorePickerControls();
+            updateCartBadges();
+            updateCacheCountUI();
+            refreshIcons();
+        });
+    </script>
+</body>
+</html>
